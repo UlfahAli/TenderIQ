@@ -76,6 +76,7 @@ class Assessment(Input):
     summary: Note
     findings: list[Finding] = Field(min_length=1, max_length=150)
     scores: list[ScoreInput] = Field(default_factory=list, max_length=5)
+    profile_version: Short | None = None
 
 
 class CaseView(BaseModel):

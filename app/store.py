@@ -35,7 +35,12 @@ def initialize():
             role TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE
         );
         CREATE TABLE IF NOT EXISTS profiles (
-            org TEXT PRIMARY KEY, body TEXT NOT NULL, confirmed_at TEXT NOT NULL
+            org TEXT PRIMARY KEY, body TEXT NOT NULL, confirmed_at TEXT NOT NULL,
+            version TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS assessed_profiles (
+            org TEXT NOT NULL, version TEXT NOT NULL, body TEXT NOT NULL,
+            confirmed_at TEXT NOT NULL, PRIMARY KEY (org, version)
         );
         CREATE TABLE IF NOT EXISTS cases (
             id TEXT PRIMARY KEY, org TEXT NOT NULL, title TEXT NOT NULL,
@@ -64,3 +69,10 @@ def initialize():
             created_at TEXT NOT NULL
         );
         """)
+        # Serialize migration with other startup processes and all profile writes.
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(profiles)")}
+            if "version" not in columns:
+                db.execute("ALTER TABLE profiles ADD COLUMN version TEXT")
+                db.execute("UPDATE profiles SET version = lower(hex(randomblob(16)))")

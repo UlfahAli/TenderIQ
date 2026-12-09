@@ -55,6 +55,7 @@ CASE_SELECT = """SELECT cases.*,
     (SELECT name FROM users WHERE users.id = cases.relationship_manager) AS relationship_manager_name
     FROM cases"""
 REWORK = ("analysing", "returned_for_correction")
+PROFILE_CHANGED = "Company profile changed. Review the new profile and save a new assessment"
 
 
 def database(request: Request):
@@ -152,25 +153,38 @@ def staff_directory(db: DB, user: User):
     )]
 
 
+def current_profile(db, org):
+    return db.execute("SELECT * FROM profiles WHERE org = ?", (org,)).fetchone()
+
+
+def profile_view(row):
+    if not row:
+        raise HTTPException(404, "Profile has not been confirmed")
+    return {"profile": json.loads(row["body"]), "confirmed_at": row["confirmed_at"],
+            "profile_version": row["version"]}
+
+
 @api.get("/profile")
 def get_profile(db: DB, user: User):
     require(user, "customer")
-    row = db.execute("SELECT * FROM profiles WHERE org = ?", (user["org"],)).fetchone()
-    if not row:
-        raise HTTPException(404, "Profile has not been confirmed")
-    return {"profile": json.loads(row["body"]), "confirmed_at": row["confirmed_at"]}
+    return profile_view(current_profile(db, user["org"]))
 
 
 @api.put("/profile")
 def confirm_profile(body: Profile, db: DB, user: User):
     require(user, "customer")
+    current = current_profile(db, user["org"])
+    if current and json.loads(current["body"]) == body.model_dump():
+        return profile_view(current)
     confirmed_at = now()
+    version = uuid4().hex
     db.execute(
-        """INSERT INTO profiles VALUES (?, ?, ?) ON CONFLICT(org) DO UPDATE
-           SET body = excluded.body, confirmed_at = excluded.confirmed_at""",
-        (user["org"], body.model_dump_json(), confirmed_at),
+        """INSERT INTO profiles (org, body, confirmed_at, version) VALUES (?, ?, ?, ?)
+           ON CONFLICT(org) DO UPDATE
+           SET body = excluded.body, confirmed_at = excluded.confirmed_at, version = excluded.version""",
+        (user["org"], body.model_dump_json(), confirmed_at, version),
     )
-    return {"profile": body, "confirmed_at": confirmed_at}
+    return {"profile": body, "confirmed_at": confirmed_at, "profile_version": version}
 
 
 @api.get("/cases", response_model=list[CaseView], response_model_exclude_unset=True)
@@ -387,6 +401,7 @@ def verify_assessment(body, documents, tier, profile):
         "summary": body.summary, "findings": findings, "scores": scores,
         "eligibility": eligibility if tier == "business" else None, "strategic_score": strategic_score,
         "profile_confirmed_at": profile["confirmed_at"] if profile and tier == "business" else None,
+        "profile_version": profile["version"] if profile and tier == "business" else None,
         "document_dispositions": [
             {key: row[key] for key in ("filename", "version", "issue", "disposition")}
             for row in documents.values() if row["issue"]
@@ -406,14 +421,41 @@ def report_view(report):
             ("version", "first_by", "first_at", "second_by", "second_at", "released_at")}
 
 
+def profile_outdated(case, payload, profile):
+    if case["tier"] != "business":
+        return False
+    if "profile_version" not in payload:
+        # A legacy timestamp cannot identify a retained copy of the reviewed fields.
+        return bool(payload.get("profile_confirmed_at") or profile)
+    return payload["profile_version"] != (profile["version"] if profile else None)
+
+
+def require_current_profile(db, case, payload):
+    if case["tier"] == "business" and profile_outdated(case, payload, current_profile(db, case["org"])):
+        raise HTTPException(409, PROFILE_CHANGED)
+
+
 @api.post("/cases/{case_id}/assessments", status_code=201)
 def save_assessment(case_id: str, body: Assessment, db: DB, user: User):
     require(user, "analyst")
     case = get_case(db, user, case_id)
-    require_state(case, *REWORK, "first_review")
+    profile = current_profile(db, case["org"]) if case["tier"] == "business" else None
+    states = (*REWORK, "first_review")
+    if case["state"] in ("second_review", "approved"):
+        previous = report_version(db, case_id, case["version"])
+        if profile_outdated(case, json.loads(previous["payload"]), profile):
+            states += ("second_review", "approved")
+    require_state(case, *states)
+    if "profile_version" in body.model_fields_set and body.profile_version != (profile["version"] if profile else None):
+        raise HTTPException(409, PROFILE_CHANGED)
     documents = {row["id"]: row for row in db.execute("SELECT * FROM documents WHERE case_id = ?", (case_id,))}
-    profile = db.execute("SELECT * FROM profiles WHERE org = ?", (case["org"],)).fetchone()
     payload = verify_assessment(body, documents, case["tier"], profile)
+    if profile:
+        db.execute(
+            """INSERT INTO assessed_profiles (org, version, body, confirmed_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(org, version) DO NOTHING""",
+            (profile["org"], profile["version"], profile["body"], profile["confirmed_at"]),
+        )
     version = case["version"] + 1
     db.execute("INSERT INTO reports (case_id, version, payload) VALUES (?, ?, ?)",
                (case_id, version, json.dumps(payload)))
@@ -426,18 +468,20 @@ def save_assessment(case_id: str, body: Assessment, db: DB, user: User):
 def assessment_profile(case_id: str, db: DB, user: User):
     require(user, "analyst", "approver", "relationship_manager")
     case = get_case(db, user, case_id)
-    row = db.execute("SELECT * FROM profiles WHERE org = ?", (case["org"],)).fetchone()
-    if not row:
-        raise HTTPException(404, "Profile has not been confirmed")
-    return {"profile": json.loads(row["body"]), "confirmed_at": row["confirmed_at"]}
+    return profile_view(current_profile(db, case["org"]))
 
 
 @api.get("/cases/{case_id}/assessments/{version}")
 def get_assessment(case_id: str, version: int, db: DB, user: User):
     require(user, "analyst", "approver")
-    get_case(db, user, case_id)
+    case = get_case(db, user, case_id)
     report = report_version(db, case_id, version)
-    return {**report_view(report), **json.loads(report["payload"])}
+    payload = json.loads(report["payload"])
+    outdated = bool(
+        case["tier"] == "business" and not report["released_at"]
+        and profile_outdated(case, payload, current_profile(db, case["org"]))
+    )
+    return {**report_view(report), **payload, "profile_outdated": outdated}
 
 
 @api.post("/cases/{case_id}/assessments/{version}/first-approval")
@@ -449,14 +493,11 @@ def first_approval(case_id: str, version: int, db: DB, user: User):
         raise HTTPException(409, "Review the current version")
     report = report_version(db, case_id, version)
     payload = json.loads(report["payload"])
+    require_current_profile(db, case, payload)
     if any(item["critical"] and not item["resolution"] for item in payload["findings"]):
         raise HTTPException(409, "Resolve or explicitly disclose each critical finding")
     if any(not item["disposition"] for item in payload["document_dispositions"]):
         raise HTTPException(409, "Record manual handling and save a new assessment for each flagged document")
-    if payload["profile_confirmed_at"]:
-        current = db.execute("SELECT confirmed_at FROM profiles WHERE org = ?", (case["org"],)).fetchone()
-        if not current or current["confirmed_at"] != payload["profile_confirmed_at"]:
-            raise HTTPException(409, "Company profile changed. Review the new profile and save a new assessment")
     db.execute("UPDATE reports SET first_by = ?, first_at = ? WHERE case_id = ? AND version = ?",
                (user["id"], now(), case_id, version))
     return transition(db, case, user, "second_review")
@@ -483,6 +524,7 @@ def second_approval(case_id: str, version: int, db: DB, user: User):
     report = report_version(db, case_id, version)
     if case["version"] != version or not report["first_by"] or report["first_by"] == user["id"]:
         raise HTTPException(409, "Independent first approval is required for the current version")
+    require_current_profile(db, case, json.loads(report["payload"]))
     db.execute("UPDATE reports SET second_by = ?, second_at = ? WHERE case_id = ? AND version = ?",
                (user["id"], now(), case_id, version))
     return transition(db, case, user, "approved")
@@ -496,7 +538,9 @@ def release(case_id: str, version: int, db: DB, user: User):
     report = report_version(db, case_id, version)
     if case["version"] != version or not report["first_by"] or not report["second_by"] or report["first_by"] == report["second_by"]:
         raise HTTPException(409, "Both independent approvals are required for this version")
-    pdf = render_report(case, report, json.loads(report["payload"]))
+    payload = json.loads(report["payload"])
+    require_current_profile(db, case, payload)
+    pdf = render_report(case, report, payload)
     db.execute("UPDATE reports SET released_at = ?, pdf = ? WHERE case_id = ? AND version = ?",
                (now(), pdf, case_id, version))
     return transition(db, case, user, "released")

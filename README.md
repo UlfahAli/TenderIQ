@@ -54,6 +54,8 @@ The API tests use temporary SQLite databases and synthetic accounts. Playwright 
 
 `tests/fixtures/synthetic-tender.txt` and its expected-answer JSON are fictional UK procurement material requiring human review. The answers cite sections of the fixture, and the tests check that the excerpts match those sections.
 
-## Known issue
+## Company profile revisions
 
-If a customer changes their confirmed company profile after first approval, the second reviewer can still approve the existing assessment and the relationship manager can release it. First approval checks the profile confirmation timestamp. Second approval and release check the assessment version and reviewer identities without checking whether the profile changed. The original profile contents are overwritten on reconfirmation. This issue remains open.
+Changing any of the six confirmed company profile fields creates a new revision. Confirming the same information keeps the existing revision. Business assessments record the revision used, and SQLite retains one copy of the six fields per assessed revision. First approval, second approval and release return HTTP 409 if the profile has changed. The analyst can save a new assessment against the current profile and obtain two fresh approvals. Previously released PDFs and audit history remain available.
+
+For an existing SQLite database, stop the application, take a consistent backup and restart using the same database path with the updated code. Startup adds and backfills the profile version column and creates the assessed profile table. No manual SQL is required. Unreleased legacy Business assessments with a profile dependency must be reassessed because their original profile contents were not retained. Profile snapshots follow the retention policy for the assessments they support. The app does not yet automate deletion.
