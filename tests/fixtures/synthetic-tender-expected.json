@@ -1,0 +1,59 @@
+{
+  "fixture": "synthetic-tender.txt",
+  "status": "Synthetic reference answers requiring human review. Fictional procurement, not independently verified.",
+  "findings": [
+    {
+      "kind": "deadline_conflict",
+      "answer": "The main notice and bidder instructions disagree. Ask the buyer which deadline governs.",
+      "sources": [
+        {"section": "1.1", "excerpt": "The submission deadline is 12 March 2027 at 12:00 GMT."},
+        {"section": "2.1", "excerpt": "The submission deadline is 15 March 2027 at 12:00 GMT."}
+      ]
+    },
+    {
+      "kind": "mandatory",
+      "answer": "Supply a current Cyber Essentials Plus certificate and two comparable public-sector examples.",
+      "sources": [
+        {"section": "2.2", "excerpt": "Suppliers must provide a current Cyber Essentials Plus certificate."},
+        {"section": "2.3", "excerpt": "Suppliers must provide two examples of comparable public-sector work."}
+      ]
+    },
+    {
+      "kind": "desirable",
+      "answer": "Welsh-language support is desirable.",
+      "sources": [{"section": "2.4", "excerpt": "Welsh-language support is desirable."}]
+    },
+    {
+      "kind": "supporting_documents",
+      "answer": "Supply signed declarations, the completed pricing schedule and the certificate.",
+      "sources": [{"section": "2.5", "excerpt": "Submit the signed declarations, completed pricing schedule and certificate."}]
+    },
+    {
+      "kind": "disqualification",
+      "answer": "Late submissions and missing signed declarations trigger rejection.",
+      "sources": [{"section": "2.6", "excerpt": "Late submissions or submissions without signed declarations will be rejected."}]
+    },
+    {
+      "kind": "ambiguity",
+      "answer": "Rapid is undefined. Ask the buyer for the required response time and how it is measured.",
+      "sources": [{"section": "2.7", "excerpt": "Priority incidents require a rapid response."}]
+    },
+    {
+      "kind": "evaluation",
+      "answer": "Technical quality 50%, price 35%, social value 15%.",
+      "sources": [
+        {"section": "3.1", "excerpt": "Technical quality: 50%."},
+        {"section": "3.2", "excerpt": "Price: 35%."},
+        {"section": "3.3", "excerpt": "Social value: 15%."}
+      ]
+    },
+    {
+      "kind": "missing_information",
+      "answer": "Request Appendix B and the buyer's estimated annual volumes before completing pricing.",
+      "sources": [
+        {"section": "4.1", "excerpt": "Complete Appendix B using the buyer's estimated annual volumes."},
+        {"section": "4.2", "excerpt": "Appendix B and estimated volumes are referenced but absent from this fixture."}
+      ]
+    }
+  ]
+}
