@@ -9,6 +9,10 @@ MAX_BYTES = 10 * 1024 * 1024
 MAX_CHARS = 500_000
 
 
+def normalized_text(value):
+    return " ".join(value.split())
+
+
 def extract(filename, data):
     extension = filename.rsplit(".", 1)[-1].lower()
     if extension not in {"pdf", "docx", "xlsx"}:

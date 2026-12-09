@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
 from .demo import prepare_demo
-from .documents import MAX_BYTES, extract
+from .documents import MAX_BYTES, extract, normalized_text
 from .models import (
     Assessment, Assignment, CaseCreate, CaseView, DocumentView, Message, MessageView,
     Profile, Reason, ReleasedReport,
@@ -333,10 +333,6 @@ def send_message(case_id: str, body: Message, db: DB, user: User):
     audit(db, case, user, "message_posted")
     return {"id": message_id, "author_name": user["name"], "author_role": user["role"],
             "body": body.body, "created_at": created_at}
-
-
-def normalized_text(value):
-    return " ".join(value.split())
 
 
 def verify_assessment(body, documents, tier, profile):

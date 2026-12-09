@@ -59,3 +59,9 @@ The API tests use temporary SQLite databases and synthetic accounts. Playwright 
 Changing any of the six confirmed company profile fields creates a new revision. Confirming the same information keeps the existing revision. Business assessments record the revision used, and SQLite retains one copy of the six fields per assessed revision. First approval, second approval and release return HTTP 409 if the profile has changed. The analyst can save a new assessment against the current profile and obtain two fresh approvals. Previously released PDFs and audit history remain available.
 
 For an existing SQLite database, stop the application, take a consistent backup and restart using the same database path with the updated code. Startup adds and backfills the profile version column and creates the assessed profile table. No manual SQL is required. Unreleased legacy Business assessments with a profile dependency must be reassessed because their original profile contents were not retained. Profile snapshots follow the retention policy for the assessments they support. The app does not yet automate deletion.
+
+## AI analysis foundation
+
+Stage 1 prepares bounded, versioned tender sources, accepts structured draft findings from a scripted fake provider, and checks citations against the prepared text. A matched excerpt leaves the interpretation unreviewed. Coverage describes which extracted text was prepared, with explicit gaps for extraction warnings and omitted locations. Run the focused synthetic checks with `python -m pytest -q tests/test_analysis.py`.
+
+The analysis contract is internal and disconnected from assessments and release. Future integration must preserve coverage gaps and block release when a critical gap remains unresolved. Independent model verification, analyst intake and live providers are later stages.
