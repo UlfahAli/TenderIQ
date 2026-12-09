@@ -174,19 +174,25 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
     ...blankFinding(),
     ...Object.fromEntries(Object.keys(blankFinding()).map(key => [key, item[key] ?? blankFinding()[key]])),
     citation: item.citation && { document_id: item.citation.document_id, location: item.citation.location, excerpt: item.citation.excerpt },
+    ...(existing.profile_outdated ? { eligibility: 'unknown', eligibility_rationale: '' } : {}),
   })) || [blankFinding()])
   const [scores, setScores] = useState(existing?.scores.map(item => ({
-    category: item.category, weight: item.weight, score: item.score ?? '', rationale: item.rationale,
+    category: item.category, weight: item.weight,
+    score: existing.profile_outdated ? '' : (item.score ?? ''),
+    rationale: existing.profile_outdated ? '' : item.rationale,
     finding_indices: item.finding_ids.map(id => existing.findings.findIndex(finding => finding.id === id)).filter(index => index >= 0),
   })) || [])
   const [sources, setSources] = useState({})
-  const [profile, setProfile] = useState(null)
+  const [profile, setProfile] = useState(undefined)
+  const isBusiness = caseItem.tier === 'business'
   const [error, setError] = useState('')
   useEffect(() => {
     Promise.all(documents.map(async document => [document.id, await call(base + '/documents/' + document.id)]))
       .then(pairs => setSources(Object.fromEntries(pairs))).catch(error => setError(error.message))
-    if (caseItem.tier === 'business') call(base + '/confirmed-profile').then(setProfile)
-      .catch(error => { if (error.status !== 404) setError(error.message) })
+    if (isBusiness) call(base + '/confirmed-profile').then(setProfile).catch(error => {
+      if (error.status === 404) setProfile(null)
+      else setError(error.message)
+    })
   }, [])
   function removeFinding(index) {
     setFindings(findings.filter((_, at) => at !== index))
@@ -198,6 +204,7 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
     run(async () => {
       await call(base + '/assessments', { method: 'POST', body: {
         summary,
+        ...(isBusiness ? { profile_version: profile?.profile_version ?? null } : {}),
         findings: findings.map(item => ({
           ...item, resolution: item.critical ? item.resolution || null : null,
           eligibility_rationale: item.eligibility === 'unknown' ? null : item.eligibility_rationale || null,
@@ -220,7 +227,7 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
         update={patch => setFindings(findings.map((item, at) => at === index ? { ...item, ...patch } : item))} />)}
       <button type="button" className="button secondary" disabled={findings.length >= 150} onClick={() => setFindings([...findings, blankFinding()])}><Plus size={17} /> Add finding</button>
       {caseItem.tier === 'business' && <ScoreEditor scores={scores} setScores={setScores} findings={findings} />}
-      <button className="button primary" disabled={busy}>Save assessment <ArrowRight size={16} /></button>
+      <button className="button primary" disabled={busy || (isBusiness && profile === undefined)}>Save assessment <ArrowRight size={16} /></button>
     </form>
   </section>
 }
@@ -228,7 +235,10 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
 function Review({ assessment, caseItem, user, documents, call, base, run, busy }) {
   const [editing, setEditing] = useState(false)
   const [returning, setReturning] = useState(false)
-  const canEdit = user.role === 'analyst' && ['analysing', 'first_review', 'returned_for_correction'].includes(caseItem.state)
+  const canEdit = user.role === 'analyst' && (
+    ['analysing', 'first_review', 'returned_for_correction'].includes(caseItem.state)
+    || (assessment?.profile_outdated && ['second_review', 'approved'].includes(caseItem.state))
+  )
   const canFirst = user.role === 'analyst' && caseItem.state === 'first_review'
   const canSecond = user.role === 'approver' && caseItem.state === 'second_review'
   const route = base + '/assessments/' + caseItem.version
@@ -237,6 +247,7 @@ function Review({ assessment, caseItem, user, documents, call, base, run, busy }
     <div className="section-heading"><div><h2>Assessment {assessment && <span className="tag">Version {assessment.version}</span>}</h2></div>
       {canEdit && <button className="button secondary" onClick={() => setEditing(true)}>{assessment ? 'Edit assessment' : 'Create assessment'}</button>}</div>
     {!assessment ? <p className="inline-empty">An assessment will appear here when the analyst saves it.</p> : <>
+      {assessment.profile_outdated && <p className="notice">Review the current company profile and save a new assessment before approval or release.</p>}
       {assessment.return_reason && <p className="notice">Returned for correction · {assessment.return_reason}</p>}
       <p className="assessment-summary">{assessment.summary}</p>
       {caseItem.tier === 'business' && <dl className="facts"><div><dt>Eligibility</dt><dd>{titleCase(assessment.eligibility)}</dd></div>

@@ -1179,6 +1179,19 @@
             "type": "array",
             "maxItems": 5,
             "title": "Scores"
+          },
+          "profile_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Version"
           }
         },
         "additionalProperties": false,
