@@ -68,6 +68,37 @@ def initialize():
             actor TEXT NOT NULL, event TEXT NOT NULL, version INTEGER,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS analysis_runs (
+            id TEXT PRIMARY KEY,
+            case_id TEXT NOT NULL REFERENCES cases(id),
+            requested_by TEXT NOT NULL REFERENCES users(id),
+            selected TEXT NOT NULL,
+            pack TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'partial', 'failed')),
+            created_at REAL NOT NULL,
+            started_at REAL,
+            completed_at REAL,
+            deadline REAL NOT NULL,
+            retain_until REAL,
+            retention_days INTEGER NOT NULL,
+            provider_timeout REAL NOT NULL,
+            max_attempts INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            lease_token TEXT,
+            lease_expires_at REAL,
+            attempt_started_at REAL,
+            processing_seconds REAL NOT NULL DEFAULT 0,
+            provider TEXT NOT NULL DEFAULT 'simulated',
+            provider_version TEXT NOT NULL DEFAULT '1',
+            schema_version TEXT NOT NULL DEFAULT '1',
+            prompt_version TEXT NOT NULL DEFAULT 'synthetic-reference-v1',
+            result TEXT,
+            error_code TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS analysis_active_inputs
+        ON analysis_runs (case_id, selected, pack) WHERE status IN ('queued', 'running');
+        CREATE INDEX IF NOT EXISTS analysis_queue ON analysis_runs (status, created_at);
+        CREATE INDEX IF NOT EXISTS analysis_case_history ON analysis_runs (case_id, created_at);
         """)
         # Serialize migration with other startup processes and all profile writes.
         with db:

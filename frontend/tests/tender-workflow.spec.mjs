@@ -155,3 +155,57 @@ test('landing navigation, mobile layout and token sign-in', async ({ page }) => 
   await expect(heading('Welcome, Alex.')).toBeVisible()
   await expect(page).toHaveURL(/\/dashboard$/)
 })
+
+test('assigned analyst requests simulated analysis and inspects its unreviewed drafts', async ({ page }) => {
+  const title = 'Synthetic tender for analysis runs'
+  async function session(role) {
+    const response = await page.request.post('/demo-session/' + role)
+    expect(response.ok()).toBeTruthy()
+    return { Authorization: 'Bearer ' + (await response.json()).token }
+  }
+  const customer = await session('customer')
+  const admin = await session('administrator')
+  const created = await page.request.post('/api/v1/cases', {
+    headers: customer, data: { title, tier: 'professional' },
+  })
+  expect(created.status()).toBe(201)
+  const base = '/api/v1/cases/' + (await created.json()).id
+  const uploaded = await page.request.post(base + '/documents', {
+    headers: customer,
+    multipart: { file: {
+      name: 'synthetic-tender.pdf', mimeType: 'application/pdf', buffer: execFileSync('python', [referenceScript]),
+    } },
+  })
+  expect(uploaded.status()).toBe(201)
+  expect((await page.request.post(base + '/actions/submit', { headers: customer })).ok()).toBeTruthy()
+  expect((await page.request.put(base + '/assignment', {
+    headers: admin, data: { relationship_manager: 'demo-manager', analyst: 'demo-analyst', approver: 'demo-approver' },
+  })).ok()).toBeTruthy()
+
+  await openDemo(page)
+  const { button, heading, nav, caseTab } = controls(page)
+  await button('Demo workspace').click()
+  await button('Analyst').click()
+  await expect(page.getByRole('heading', { name: /^Welcome,/ })).toBeVisible()
+  await nav('Tender cases').click()
+  await page.getByRole('button', { name: new RegExp('^' + title) }).click()
+  await expect(heading(title)).toBeVisible()
+  await caseTab('Analysis runs').click()
+  await expect(page.getByText('Simulated provider. All findings are unreviewed drafts for staff use.')).toBeVisible()
+  await page.getByRole('checkbox', { name: 'synthetic-tender.pdf · v1' }).check()
+  const started = page.waitForResponse(response =>
+    new URL(response.url()).pathname === base + '/analysis-runs' && response.request().method() === 'POST')
+  await button('Request analysis').click()
+  const response = await started
+  expect(response.status()).toBe(202)
+  const run = await response.json()
+  expect(run.status).toBe('queued')
+  const details = page.getByRole('region', { name: 'Analysis run details' })
+  await expect(details.getByRole('status')).toContainText('Partial · Attempt 1 of 3', { timeout: 15000 })
+  await expect(details.getByRole('heading', { name: 'Unreviewed draft findings' })).toBeVisible()
+  await expect(details.getByText('Conflict · Uncertain')).toBeVisible()
+  await expect(details.getByText('The submission deadline is 12 March 2027 at 12:00 GMT.', { exact: true })).not.toHaveCount(0)
+  await expect(details.getByText('The submission deadline is 15 March 2027 at 12:00 GMT.', { exact: true })).not.toHaveCount(0)
+  await expect(details.locator('cite').first()).toContainText('page:1 · Excerpt matched')
+  expect((await page.request.get(base + '/analysis-runs/' + run.id, { headers: customer })).status()).toBe(403)
+})

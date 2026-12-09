@@ -4,6 +4,7 @@ import {
   FileText, Plus, Send, ShieldCheck, Trash2, UploadCloud,
 } from 'lucide-react'
 import { downloadBlob, formatDate, readableState, roles, titleCase } from './api'
+import { AnalysisRuns } from './analysis'
 
 const profileFields = {
   capabilities: 'Capabilities', experience: 'Relevant experience', certifications: 'Certifications',
@@ -354,7 +355,7 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
   if (user.role === 'relationship_manager' && caseItem.state === 'approved') actions.push(['Release report', () => run(() =>
     call(base + '/assessments/' + caseItem.version + '/release', { method: 'POST' }), 'Report released')])
   if (user.role === 'administrator' && caseItem.state === 'released') actions.push(action('archive', 'Archive case', 'Case archived'))
-  const tabs = [['documents', 'Documents'], ...(canReview ? [['assessment', 'Assessment']] : []),
+  const tabs = [['documents', 'Documents'], ...(canReview ? [['assessment', 'Assessment'], ['draft-analysis', 'Analysis runs']] : []),
     ...(canMessage ? [['messages', 'Messages']] : []), ['reports', 'Reports'],
     ...(user.role === 'administrator' ? [['operations', 'Assignment & audit']] : [])]
   return <>
@@ -366,6 +367,7 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
     <ErrorNotice message={error} />{notice && <p className="notice success" role="status">{notice}</p>}
     {tab === 'documents' && <Documents {...{ documents, caseItem, user, busy, run, base, source, setSource, call }} />}
     {tab === 'assessment' && canReview && <Review {...{ assessment, caseItem, user, documents, call, base, run, busy }} />}
+    {tab === 'draft-analysis' && canReview && <AnalysisRuns {...{ base, call, caseItem, documents, user }} />}
     {tab === 'reports' && <section className="panel form-panel"><h2>Released reports</h2>
       {reports.length ? <ul className="document-list">{reports.map(report => <li key={report.version}><span className="file-icon"><FileText size={19} /></span><div><strong>Assessment report · v{report.version}</strong><small>Released {formatDate(report.released_at)}</small></div>
         <button className="button secondary" disabled={busy} onClick={() => run(async () => {

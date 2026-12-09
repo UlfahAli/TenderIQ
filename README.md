@@ -60,8 +60,27 @@ Changing any of the six confirmed company profile fields creates a new revision.
 
 For an existing SQLite database, stop the application, take a consistent backup and restart using the same database path with the updated code. Startup adds and backfills the profile version column and creates the assessed profile table. No manual SQL is required. Unreleased legacy Business assessments with a profile dependency must be reassessed because their original profile contents were not retained. Profile snapshots follow the retention policy for the assessments they support. The app does not yet automate deletion.
 
-## AI analysis foundation
+## Simulated tender analysis
 
-Stage 1 prepares bounded, versioned tender sources, accepts structured draft findings from a scripted fake provider, and checks citations against the prepared text. A matched excerpt leaves the interpretation unreviewed. Coverage describes which extracted text was prepared, with explicit gaps for extraction warnings and omitted locations. Run the focused synthetic checks with `python -m pytest -q tests/test_analysis.py`.
+Use the demo database and synthetic tender only. Start the app as above, then run a separate worker from the repository root with the same database setting:
 
-The analysis contract is internal and disconnected from assessments and release. Future integration must preserve coverage gaps and block release when a critical gap remains unresolved. Independent model verification, analyst intake and live providers are later stages.
+```bash
+python tests/fixtures/documents.py > /tmp/synthetic-tender.pdf
+BID_DEMO_DB=data/demo.sqlite3 python -m app.analysis.worker \
+  --fixture tests/fixtures/synthetic-tender-expected.json
+```
+
+Submit that PDF, assign an analyst, and open **Analysis runs** as the analyst. Select the document and request analysis. The worker matches scripted fixture answers to the selected text. The analyst and assigned approver can inspect drafts, evidence and gaps. New uploads make runs against the earlier pack visibly outdated. A matched excerpt leaves the interpretation unreviewed. The existing manual assessment and release workflow is separate.
+
+| Setting | Default |
+| --- | --- |
+| Worker processes | Start one. Each worker processes one run at a time. |
+| `BID_ANALYSIS_CONCURRENCY` | 1 active lease across workers. Use the same value for every worker. |
+| `BID_ANALYSIS_PROVIDER_TIMEOUT` | 60 seconds per attempt. |
+| `BID_ANALYSIS_MAX_ATTEMPTS` | 3 attempts total per run. Only transient failures and interrupted attempts retry. |
+| `BID_ANALYSIS_JOB_SECONDS` | 900 seconds from queueing, including retries. |
+| `BID_ANALYSIS_RETENTION_DAYS` | 30 days after completion. Provisional metadata for development. |
+
+The API creates the analysis tables at startup. The worker claims jobs in SQLite, runs each provider attempt in a time-limited child process, and rejects results written after a lease expires. Restart the worker to recover interrupted jobs. Worker startup and polling advance expired runs. Draft retention records an expiry date. Nothing is automatically deleted.
+
+Coverage measures prepared sources and flagged uncertainties. It cannot establish semantic completeness. The simulation has no token usage or provider charges. Critical and unclassified gaps remain unresolved here. Stage 3 must require further analysis or documented analyst resolution with independent verification before an assessment relying on those results can be released. Draft import and report integration are outside Stage 2.

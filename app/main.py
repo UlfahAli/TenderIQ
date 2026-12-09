@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
+from .analysis.runs import ANALYSIS_STATES, RunRequest, create_run, current_pack, run_view
 from .demo import prepare_demo
 from .documents import MAX_BYTES, extract, normalized_text
 from .models import (
@@ -275,6 +276,44 @@ def document_detail(case_id: str, document_id: str, db: DB, user: User):
     if not row:
         raise HTTPException(404, "Document not found")
     return {**dict(row), "locations": json.loads(row["locations"])}
+
+
+@api.post("/cases/{case_id}/analysis-runs", status_code=202)
+def request_analysis_run(case_id: str, body: RunRequest, db: DB, user: User, response: Response):
+    require(user, "analyst")
+    case = get_case(db, user, case_id)
+    require_state(case, *ANALYSIS_STATES)
+    pack = current_pack(db, case_id)
+    selected_ids = set(body.document_ids)
+    selected = [entry for entry in pack if entry["document_id"] in selected_ids]
+    if len(selected) != len(body.document_ids):
+        raise HTTPException(422, "Select distinct current document versions from this case")
+    run = create_run(db, case_id, user["id"], selected, pack)
+    response.headers["Cache-Control"] = "no-store"
+    return run_view(run, pack)
+
+
+@api.get("/cases/{case_id}/analysis-runs")
+def list_analysis_runs(case_id: str, db: DB, user: User, response: Response):
+    require(user, "analyst", "approver")
+    get_case(db, user, case_id)
+    pack = current_pack(db, case_id)
+    rows = db.execute("""
+        SELECT * FROM analysis_runs WHERE case_id = ? ORDER BY created_at DESC, id DESC
+    """, (case_id,))
+    response.headers["Cache-Control"] = "no-store"
+    return [run_view(row, pack) for row in rows]
+
+
+@api.get("/cases/{case_id}/analysis-runs/{run_id}")
+def get_analysis_run(case_id: str, run_id: str, db: DB, user: User, response: Response):
+    require(user, "analyst", "approver")
+    get_case(db, user, case_id)
+    row = db.execute("SELECT * FROM analysis_runs WHERE case_id = ? AND id = ?", (case_id, run_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Analysis run not found")
+    response.headers["Cache-Control"] = "no-store"
+    return run_view(row, current_pack(db, case_id), include_result=True)
 
 
 @api.put("/cases/{case_id}/documents/{document_id}/disposition")
