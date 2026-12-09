@@ -1,0 +1,157 @@
+import { test, expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+
+const referenceScript = fileURLToPath(new URL('../../tests/fixtures/documents.py', import.meta.url))
+const tenderTitle = 'Synthetic Northbridge appointments service'
+const finding = 'Suppliers must provide two examples of comparable public-sector work.'
+
+function controls(page) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const heading = name => page.getByRole('heading', { name, exact: true })
+  const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true })
+  const caseTab = name => page.getByRole('main').getByRole('button', { name, exact: true })
+  const status = message => expect(page.getByRole('status').filter({ hasText: message })).toBeVisible()
+  return { button, heading, nav, caseTab, status }
+}
+
+async function openDemo(page) {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Open demo workspace', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/dashboard$/)
+  await expect(controls(page).heading('Welcome, Alex.')).toBeVisible()
+}
+
+async function switchRoleAndOpenCase(page, role) {
+  const { button, heading, nav } = controls(page)
+  await button('Demo workspace').click()
+  await button(role).click()
+  await expect(page.getByRole('heading', { name: /^Welcome,/ })).toBeVisible()
+  await nav('Tender cases').click()
+  await page.getByRole('button', { name: new RegExp('^' + tenderTitle) }).click()
+  await expect(heading(tenderTitle)).toBeVisible()
+}
+
+test('five demo roles take a new tender from submission to a downloaded PDF', async ({ page }) => {
+  const { button, heading, nav, caseTab, status } = controls(page)
+  const crashes = []
+  page.on('pageerror', error => crashes.push(error.message))
+  const tenderPdf = execFileSync('python', [referenceScript])
+  let caseId
+
+  await test.step('Customer confirms profile and submits a new tender', async () => {
+    await openDemo(page)
+    await nav('Company profile').click()
+    for (const name of ['Capabilities', 'Relevant experience', 'Certifications', 'Delivery capacity',
+      'Financial suitability', 'Commercial objectives']) {
+      await page.getByRole('textbox', { name, exact: true }).fill('Synthetic supplier information.')
+    }
+    await button('Confirm profile').click()
+    await expect(page.getByText(/Confirmed/)).toBeVisible()
+    await nav('Overview').click()
+    await button('New tender case').click()
+    await page.getByLabel('Tender title').fill(tenderTitle)
+    await page.getByLabel('Assessment plan').selectOption('professional')
+    const created = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/cases' && response.request().method() === 'POST')
+    await button('Create case').click()
+    const response = await created
+    expect(response.status()).toBe(201)
+    caseId = (await response.json()).id
+    await expect(heading(tenderTitle)).toBeVisible()
+    await page.getByLabel('Tender files').setInputFiles({
+      name: 'synthetic-tender.pdf', mimeType: 'application/pdf', buffer: tenderPdf,
+    })
+    await button('Upload 1 file').click()
+    await expect(page.getByText('synthetic-tender.pdf', { exact: true })).toBeVisible()
+    await button('Submit tender').click()
+    await status('Tender submitted')
+    await caseTab('Reports').click()
+    await expect(page.getByText('A report will appear once it has been approved and released.')).toBeVisible()
+  })
+
+  await test.step('Administrator assigns three staff members', async () => {
+    await switchRoleAndOpenCase(page, 'Administrator')
+    await button('Assignment & audit').click()
+    for (const [role, value] of [['Relationship manager', 'demo-manager'], ['Analyst', 'demo-analyst'],
+      ['Approver', 'demo-approver']]) {
+      await page.getByRole('combobox', { name: role, exact: true }).selectOption(value)
+    }
+    await button('Save assignment').click()
+    await status('Assignment saved')
+  })
+
+  await test.step('Analyst cites a source and completes first review', async () => {
+    await switchRoleAndOpenCase(page, 'Analyst')
+    await button('Start analysis').click()
+    await status('Analysis started')
+    await button('Assessment').click()
+    await button('Create assessment').click()
+    await page.getByLabel('Executive summary').fill('Verify the requirements and confirm the conflicting deadlines.')
+    await page.getByLabel('Statement', { exact: true }).fill(finding)
+    await page.getByLabel('Explanation', { exact: true }).fill('Section 2.3 states the experience requirement.')
+    await page.getByLabel('Source document').selectOption({ label: 'synthetic-tender.pdf · v1' })
+    await page.getByLabel('Source location').selectOption('page:1')
+    await page.getByLabel('Supporting excerpt').fill(finding)
+    await button('Save assessment').click()
+    await status('Assessment version saved')
+    await button('Approve first review').click()
+    await status('Sent for independent review')
+  })
+
+  await test.step('Approver independently reviews the same assessment', async () => {
+    await switchRoleAndOpenCase(page, 'Approver')
+    await button('Assessment').click()
+    await expect(page.getByText(finding, { exact: true }).first()).toBeVisible()
+    await button('Approve assessment').click()
+    await status('Independent approval recorded')
+  })
+
+  await test.step('Relationship manager releases the report and messages the customer', async () => {
+    await switchRoleAndOpenCase(page, 'Relationship manager')
+    await button('Release report').click()
+    await status('Report released')
+    await button('Messages').click()
+    await page.getByLabel('Write a message').fill('Your synthetic tender assessment is ready.')
+    await button('Send message').click()
+    await status('Message sent')
+  })
+
+  await test.step('Customer downloads the PDF for this exact new case', async () => {
+    await switchRoleAndOpenCase(page, 'Customer')
+    await button('Messages').click()
+    await expect(page.getByText('Your synthetic tender assessment is ready.', { exact: true })).toBeVisible()
+    await caseTab('Reports').click()
+    const downloading = page.waitForEvent('download')
+    await button('Download PDF').click()
+    const download = await downloading
+    expect(download.suggestedFilename()).toBe(`bidgenuis-${caseId}-v1.pdf`)
+    expect((await readFile(await download.path())).subarray(0, 5).toString()).toBe('%PDF-')
+  })
+
+  expect(crashes).toEqual([])
+})
+
+test('landing navigation, mobile layout and token sign-in', async ({ page }) => {
+  const { button, heading } = controls(page)
+  await page.goto('/')
+  await expect(heading('Make informed decisions about your next tender')).toBeVisible()
+  await page.getByRole('link', { name: 'See how it works', exact: true }).click()
+  await expect(page).toHaveURL(/#how$/)
+  await openDemo(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await button('Toggle navigation').click()
+  await button('Sign out').click()
+  await expect(heading('Open your workspace')).toBeVisible()
+  await expect(page).toHaveURL(/\/auth$/)
+
+  const session = await page.request.post('/demo-session/customer')
+  expect(session.ok()).toBe(true)
+  const { token } = await session.json()
+  await page.getByLabel('Access token').fill(token)
+  await button('Continue').click()
+  await expect(heading('Welcome, Alex.')).toBeVisible()
+  await expect(page).toHaveURL(/\/dashboard$/)
+})

@@ -35,4 +35,25 @@ Set `BID_DB` for normal mode, or use the default `data/bidgenuis.sqlite3`. Run w
 
 For frontend development, run `npm --prefix frontend run dev` alongside FastAPI. Vite proxies API calls to port 3000 by default. Set `BID_API_PROXY` to change that target. If hosting the frontend separately, set `VITE_API_BASE_URL` and add the frontend origin to `BID_CORS_ORIGINS` on the backend.
 
-The API prefix is `/api/v1`. See [Swagger UI](http://127.0.0.1:3000/docs) or the checked-in [OpenAPI contract](openapi.json). FastAPI serves the production frontend when `frontend/dist/` exists at startup. The repository does not yet include a test suite. The frontend build and synthetic upload-to-release workflow have been checked with local HTTP and Chromium smoke scripts.
+The API prefix is `/api/v1`. See [Swagger UI](http://127.0.0.1:3000/docs) or the checked-in [OpenAPI contract](openapi.json). FastAPI serves the production frontend when `frontend/dist/` exists at startup.
+
+## Regression tests
+
+From the repository root, activate the Python environment used for the application. Then run:
+
+```bash
+python -m pip install -r requirements.txt -r requirements-test.txt
+python -m pytest -q
+npm --prefix frontend ci
+npm --prefix frontend run build
+npm --prefix frontend exec -- playwright install chromium
+npm --prefix frontend run test:browser
+```
+
+The API tests use temporary SQLite databases and synthetic accounts. Playwright starts a separate demo server on localhost port 3187 with its own temporary database. Set `BID_BROWSER_PORT` if that port is in use. If Chromium is already installed, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path and skip the browser download. Keep the activated Python environment on `PATH` for the browser run.
+
+`tests/fixtures/synthetic-tender.txt` and its expected-answer JSON are fictional UK procurement material requiring human review. The answers cite sections of the fixture, and the tests check that the excerpts match those sections.
+
+## Known issue
+
+If a customer changes their confirmed company profile after first approval, the second reviewer can still approve the existing assessment and the relationship manager can release it. First approval checks the profile confirmation timestamp. Second approval and release check the assessment version and reviewer identities without checking whether the profile changed. The original profile contents are overwritten on reconfirmation. This issue remains open.
