@@ -1,0 +1,66 @@
+from contextlib import closing
+import hashlib
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def connect():
+    demo_path = os.getenv("BID_DEMO_DB")
+    if demo_path and os.getenv("BID_DB"):
+        raise RuntimeError("Use either BID_DEMO_DB or BID_DB")
+    path = Path(demo_path or os.getenv("BID_DB", "data/bidgenuis.sqlite3"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=10, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+def initialize():
+    with closing(connect()) as db:
+        db.executescript("""
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, org TEXT NOT NULL,
+            role TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS profiles (
+            org TEXT PRIMARY KEY, body TEXT NOT NULL, confirmed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cases (
+            id TEXT PRIMARY KEY, org TEXT NOT NULL, title TEXT NOT NULL,
+            tier TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL,
+            relationship_manager TEXT, analyst TEXT, approver TEXT,
+            due_date TEXT, version INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS documents (
+            id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+            filename TEXT NOT NULL, version INTEGER NOT NULL, locations TEXT NOT NULL,
+            issue TEXT, disposition TEXT, UNIQUE(case_id, filename, version)
+        );
+        CREATE TABLE IF NOT EXISTS reports (
+            case_id TEXT NOT NULL REFERENCES cases(id), version INTEGER NOT NULL,
+            payload TEXT NOT NULL, first_by TEXT, first_at TEXT, second_by TEXT,
+            second_at TEXT, released_at TEXT, pdf BLOB,
+            PRIMARY KEY(case_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+            author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit (
+            id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+            actor TEXT NOT NULL, event TEXT NOT NULL, version INTEGER,
+            created_at TEXT NOT NULL
+        );
+        """)

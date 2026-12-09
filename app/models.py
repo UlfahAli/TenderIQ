@@ -1,0 +1,113 @@
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+Percent = Annotated[int, Field(strict=True, ge=0, le=100)]
+Tier = Literal["free", "professional", "business"]
+Classification = Literal["fact", "interpretation", "assumption", "missing_evidence"]
+FindingKind = Literal["deadline", "requirement", "evaluation", "risk", "clarification", "overview"]
+Category = Literal["experience", "delivery_capacity", "financial_suitability", "strategic_alignment", "commercial_attractiveness"]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CaseCreate(Input):
+    title: Short
+    tier: Tier = "free"
+
+
+class Assignment(Input):
+    relationship_manager: Short
+    analyst: Short
+    approver: Short
+    due_date: date | None = None
+
+
+class Profile(Input):
+    capabilities: Note
+    experience: Note
+    certifications: Note
+    delivery_capacity: Note
+    financial_suitability: Note
+    commercial_objectives: Note
+
+
+class Reason(Input):
+    reason: Note
+
+
+class Message(Input):
+    body: Note
+
+
+class Citation(Input):
+    document_id: Short
+    location: Short
+    excerpt: Note
+
+
+class Finding(Input):
+    kind: FindingKind
+    classification: Classification
+    statement: Note
+    explanation: Note
+    citation: Citation | None = None
+    mandatory: bool = False
+    critical: bool = False
+    resolution: Note | None = None
+    eligibility: Literal["verified_met", "verified_failed", "clarification", "unknown"] = "unknown"
+    eligibility_rationale: Note | None = None
+
+
+class ScoreInput(Input):
+    category: Category
+    weight: Percent
+    score: Percent | None = None
+    rationale: Note
+    finding_indices: list[Annotated[int, Field(strict=True, ge=0)]] = Field(default_factory=list, max_length=30)
+
+
+class Assessment(Input):
+    summary: Note
+    findings: list[Finding] = Field(min_length=1, max_length=150)
+    scores: list[ScoreInput] = Field(default_factory=list, max_length=5)
+
+
+class CaseView(BaseModel):
+    id: str
+    title: str
+    tier: Tier
+    state: str
+    created_at: str
+    due_date: date | None
+    relationship_manager: str | None
+    relationship_manager_name: str | None = None
+    org: str | None = None
+    analyst: str | None = None
+    approver: str | None = None
+    version: int | None = None
+
+
+class DocumentView(BaseModel):
+    id: str
+    filename: str
+    version: int
+    issue: str | None
+
+
+class MessageView(BaseModel):
+    id: str
+    author_name: str
+    author_role: str
+    body: str
+    created_at: str
+
+
+class ReleasedReport(BaseModel):
+    version: int
+    released_at: str

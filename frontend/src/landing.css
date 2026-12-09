@@ -1,0 +1,40 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./index.tsx";
+
+@theme {
+  --color-background: #f8faf7;
+  --color-foreground: #25272d;
+  --color-muted: #e9f5ef;
+  --color-muted-foreground: #566661;
+  --color-primary: #20574d;
+  --color-primary-foreground: #f6fff7;
+  --color-card: #ffffff;
+  --color-accent: #c4e9da;
+}
+
+.tender-landing { color: var(--color-foreground); }
+.tender-landing :where(header, footer, [class~="border"]) { border-color: #dce7e0; }
+.tender-landing :where(ul, ol) { padding: 0; list-style: none; }
+.tender-landing .landing-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 40px;
+  padding: .55rem .95rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-weight: 650;
+  white-space: nowrap;
+  font-size: .875rem;
+}
+.tender-landing .landing-button:hover { background: #16493f; }
+.tender-landing .landing-button.large { min-height: 48px; padding-inline: 1.2rem; }
+.tender-landing .landing-button.outline,
+.tender-landing .landing-button.light { background: #fff; color: var(--color-primary); border-color: #d4e4db; }
+.tender-landing .landing-button.outline:hover,
+.tender-landing .landing-button.light:hover { background: #e9f5ef; }
