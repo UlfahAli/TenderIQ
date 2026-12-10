@@ -72,6 +72,7 @@ class Notice:
     value: dict | None = None
     requirements: tuple[str, ...] = ()
     document_links: tuple[str, ...] = ()
+    buyer: str | None = None
 
 
 def public_link(value):
@@ -91,6 +92,10 @@ def from_release(release, *, load_documents=True, fetch=download):
     if not (isinstance(key, str) and 0 < len(key) <= 200 and isinstance(release_id, str)
             and NOTICE_ID.fullmatch(release_id) and published and tender.get("title")):
         return None
+    buyer = (release.get("buyer") or {}).get("name")
+    if not buyer:
+        buyer = next((party.get("name") for party in release.get("parties") or []
+                      if "buyer" in (party.get("roles") or []) and party.get("name")), None)
     documents = []
     limits = ["Find a Tender does not establish whether its notice includes the entire buyer document pack."]
     if load_documents:
@@ -123,7 +128,8 @@ def from_release(release, *, load_documents=True, fetch=download):
                   tuple(item["description"][:1000] for item in tender.get("documents", [])
                         if item.get("documentType") in {"economicSelectionCriteria", "technicalSelectionCriteria"}
                         and isinstance(item.get("description"), str)),
-                  tuple(sorted({item["url"] for item in tender.get("documents", []) if isinstance(item.get("url"), str)})))
+                  tuple(sorted({item["url"] for item in tender.get("documents", []) if isinstance(item.get("url"), str)})),
+                  buyer[:300] if isinstance(buyer, str) else None)
 
 
 def release_page(url, get=download):

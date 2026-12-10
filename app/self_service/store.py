@@ -16,7 +16,8 @@ from app.self_service.source import Notice
 def transaction(*, write=False):
     path = Path(os.getenv("TENDERIQ_SELF_SERVICE_DB", "data/self-service.sqlite3"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+    # FastAPI can enter, use and exit one request's dependency on different worker threads.
+    with closing(sqlite3.connect(path, timeout=10, check_same_thread=False)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -117,7 +118,7 @@ def ingest(db, notice):
         row = db.execute("SELECT body FROM opportunity_revision WHERE opportunity=? AND release_id=?",
                          (notice.key, notice.release_id)).fetchone()
         historical = json.loads(row["body"])
-        metadata = ("portal_url", "value", "requirements", "document_links")
+        metadata = ("portal_url", "value", "requirements", "document_links", "buyer")
         if any(field not in historical for field in metadata):
             historical.update({field: getattr(notice, field) for field in metadata if field not in historical})
             db.execute("UPDATE opportunity_revision SET body=? WHERE opportunity=? AND release_id=?",

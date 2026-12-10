@@ -164,7 +164,7 @@ def notice_view(notice, matched):
     return {"id": notice.key, "title": notice.title, "deadline": notice.deadline, "status": notice.status,
             "source_url": notice.url, "release_id": notice.release_id, "matched": matched,
             "synthetic": notice.key == KEY, "scope": notice.description, "value": notice.value,
-            "portal_url": notice.portal_url, "published_requirements": notice.requirements}
+            "portal_url": notice.portal_url, "published_requirements": notice.requirements, "buyer": notice.buyer}
 
 
 @app.get("/api/self-service/workspace")
@@ -182,7 +182,24 @@ def workspace(user: User, db: DB):
     )]
     uploads = [notice_view(private_notice(db, user["org"], row["id"]), []) for row in db.execute(
         "SELECT id FROM private_opportunity WHERE org=? ORDER BY created_at DESC LIMIT 30", (user["org"],))]
-    return {"company": profile, "discover": (uploads + notices)[:50], "notifications": alerts}
+    known = {item.key: item for item, _ in matched}
+    known_uploads = {item["id"]: item for item in uploads}
+    for alert in alerts:
+        key = alert["opportunity"]
+        alert["title"] = (known[key].title if key in known else known_uploads.get(key, {}).get("title"))
+        alert["synthetic"] = key == KEY
+
+    tenders = {}
+    for row in db.execute(
+        "SELECT opportunity FROM pack_job WHERE org=? GROUP BY opportunity ORDER BY MAX(created_at) DESC LIMIT 50", (user["org"],)
+    ):
+        key = row["opportunity"]
+        notice = known.get(key) or private_notice(db, user["org"], key)
+        if notice:
+            pack = latest_pack(db, user["org"], key)
+            tenders[key] = {**notice_view(notice, match(notice, profile)), "pack_status": pack["status"], "pack_version": pack["version"]}
+    return {"company": profile, "discover": (uploads + notices)[:50], "notifications": alerts,
+            "tenders": list(tenders.values())}
 
 
 def visible_notice(db, user, key, profile):
@@ -194,7 +211,8 @@ def visible_notice(db, user, key, profile):
         raise HTTPException(404, "Opportunity not found in your workspace")
     matched = match(notice, profile)
     previous = db.execute("SELECT 1 FROM notification WHERE org=? AND opportunity=?", (user["org"], key)).fetchone()
-    if not (matched or previous or latest_pack(db, user["org"], key)):
+    demo_example = key == KEY and user["id"] == DEMO_ID and user["org"] == ORG
+    if not (matched or previous or demo_example or latest_pack(db, user["org"], key)):
         raise HTTPException(404, "Opportunity not found in your workspace")
     return notice, matched
 

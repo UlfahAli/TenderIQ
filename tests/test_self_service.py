@@ -160,3 +160,22 @@ def test_official_package_cursor_remains_on_supported_endpoint():
     assert len(fetch_recent(fixture)) == 1 and len(calls) == 2
     with pytest.raises(SourceError):
         fetch_recent(lambda _: json.dumps({"releases": [], "links": {"next": "https://buyer.example/api"}}))
+
+
+def test_demo_example_remains_accessible_after_matching_keywords_change(customer):
+    client, headers = customer
+    response = client.put(BASE + "/company", headers=headers, json={"keywords": ["arboriculture"], "credentials": {}})
+    assert response.status_code == 200
+    assert client.get(BASE + "/opportunities/synthetic-westmere", headers=headers).status_code == 200
+
+
+def test_buyer_metadata_is_read_from_the_published_release():
+    from app.self_service.source import from_release
+    release = {
+        "id": "123456-2026", "ocid": "ocds-example", "date": "2026-12-01T00:00:00Z",
+        "buyer": {"name": "Example Council"},
+        "tender": {"title": "Cloud services", "status": "active"},
+    }
+    assert from_release(release, load_documents=False).buyer == "Example Council"
+    del release["buyer"]
+    assert from_release(release, load_documents=False).buyer is None

@@ -7,8 +7,12 @@ import { expect, test } from '@playwright/test'
 
 test('a buyer amendment updates a matched assessment and creates one useful alert', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Open synthetic demo' }).click()
-  await page.getByRole('button', { name: 'Synthetic Westmere cloud hosting' }).click()
+  await page.getByRole('button', { name: 'Open workspace' }).click()
+  await expect(page.getByRole('heading', { name: 'Discover opportunities' })).toBeVisible()
+  await expect(page.getByText('Synthetic test packs', { exact: true })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Demo journey' }).first().click()
+  await page.getByRole('link', { name: 'Open example assessment' }).click()
+  await expect(page.getByRole('heading', { name: 'Synthetic Westmere cloud hosting', level: 1 })).toBeVisible()
   let assessment = page.getByRole('region', { name: 'Assessment' })
   await expect(assessment.getByRole('heading', { name: 'Check this first' })).toBeVisible()
   await expect(assessment.getByText('Company compliance not established')).toBeVisible()
@@ -16,17 +20,27 @@ test('a buyer amendment updates a matched assessment and creates one useful aler
 
   await assessment.getByText('Source evidence', { exact: true }).click()
   await expect(assessment.getByText('Westmere ITT.pdf · v1 · page:1').first()).toBeVisible()
-  await page.getByRole('button', { name: 'Update company evidence' }).click()
+  await page.getByRole('link', { name: 'Update company evidence' }).click()
   await page.getByRole('combobox', { name: 'Waste carrier licence', exact: true }).selectOption('not_held')
   await page.getByRole('button', { name: 'Save company details' }).click()
+  await expect(page.getByRole('status')).toContainText('Company details saved')
+  await page.getByRole('link', { name: 'Back to assessment' }).first().click()
   await expect(assessment.getByRole('heading', { name: 'Don’t bid' })).toBeVisible()
 
+  await page.getByRole('link', { name: 'Demo journey' }).first().click()
   await page.getByRole('button', { name: 'Simulate buyer amendment' }).click()
+  await expect(page.getByRole('status')).toContainText('Synthetic buyer amendment imported')
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click()
   await expect(page.getByText(/Published deadline changed from/)).toHaveCount(1)
-  await page.getByRole('button', { name: 'Open update' }).click()
+  await page.getByRole('link', { name: 'Open update' }).click()
   await expect(assessment.locator('dd').first()).not.toHaveText(originalDate)
+  await expect(assessment.getByRole('heading', { name: 'Synthetic Westmere cloud hosting', level: 1 })).toBeVisible()
+  await assessment.getByText('Source evidence', { exact: true }).click()
   await expect(assessment.getByText('Westmere ITT and addendum.pdf · v2 · page:1').first()).toBeVisible()
+  await page.getByRole('link', { name: 'Demo journey' }).first().click()
   await page.getByRole('button', { name: 'Simulate buyer amendment' }).click()
+  await expect(page.getByRole('status')).toContainText('Synthetic buyer amendment imported')
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click()
   await expect(page.getByText(/Published deadline changed from/)).toHaveCount(1)
 })
 
@@ -38,7 +52,7 @@ test('a customer uploads a pack they found elsewhere in one action', async ({ pa
       cwd: fileURLToPath(new URL('../../', import.meta.url)),
     })
     await page.goto('/')
-    await page.getByRole('button', { name: 'Open synthetic demo' }).click()
+    await page.getByRole('button', { name: 'Open workspace' }).click()
     await page.getByLabel('Upload a tender you found elsewhere').setInputFiles([
       join(directory, 'formal-override', 'ITT.pdf'),
       join(directory, 'formal-override', 'Buyer Addendum 01.pdf'),
@@ -47,10 +61,44 @@ test('a customer uploads a pack they found elsewhere in one action', async ({ pa
     await expect(assessment.getByText('Pack v1 · completed')).toBeVisible({ timeout: 15000 })
     await expect(assessment.getByText(/Deadline comes from an explicit buyer addendum/)).toBeVisible()
     await expect(assessment.getByText(/17 Mar 2027/)).toBeVisible()
+    await expect(assessment.getByRole('heading', { name: 'ITT', exact: true, level: 1 })).toBeVisible()
+    await page.getByRole('link', { name: 'My Tenders', exact: true }).first().click()
+    await expect(page.getByRole('heading', { name: 'My Tenders', level: 1 })).toBeVisible()
+    await page.getByRole('link', { name: 'Open assessment' }).click()
+    await expect(assessment.getByRole('heading', { name: 'ITT', exact: true, level: 1 })).toBeVisible()
+    await page.getByRole('link', { name: 'Assistant', exact: true }).click()
     await expect(page.getByText('Assessment complete.', { exact: true })).toBeVisible()
+    await page.getByRole('listitem').filter({ hasText: 'Assessment complete.' }).getByRole('link', { name: 'Open update' }).click()
     await assessment.getByText('Source evidence', { exact: true }).click()
     await expect(assessment.getByText(/Buyer Addendum 01.pdf · v1 · page:1/)).toBeVisible()
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('Discover identifies a public notice and opens its named preliminary assessment', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Find tenders worth pursuing' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open workspace' }).click()
+  const discovery = page.getByRole('region', { name: 'Matched public notices' })
+  await expect(discovery.getByText('Browser Test Council')).toBeVisible()
+  await expect(discovery.getByText('£80,000')).toBeVisible()
+  await expect(discovery.getByText('Cloud service notice', { exact: true })).toBeVisible()
+  await expect(page.getByText('Synthetic Westmere cloud hosting')).toHaveCount(0)
+  await page.getByRole('link', { name: 'View opportunity: Cloud service notice' }).click()
+  await expect(page.getByRole('heading', { name: 'Cloud service notice', level: 1 })).toBeVisible()
+  await expect(page.getByText('Preliminary notice match', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Cloud service notice', level: 1 })).toBeVisible()
+})
+
+test('workspace navigation remains usable on a narrower screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open workspace' }).click()
+  await expect(page.getByRole('heading', { name: 'Discover opportunities' })).toBeVisible()
+  const hasHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  expect(hasHorizontalOverflow).toBe(false)
+  await page.getByRole('link', { name: 'Company', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Company', level: 1 })).toBeVisible()
 })

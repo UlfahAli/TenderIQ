@@ -1,0 +1,341 @@
+import React, { useState } from 'react'
+import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CheckCircle2,
+  ClipboardList, Compass, FileText, FolderOpen, FlaskConical, UploadCloud } from 'lucide-react'
+
+export const exampleTender = 'synthetic-westmere'
+export const tenderLink = id => '#/tender/' + encodeURIComponent(id)
+const credentials = { cyber_essentials_plus: 'Cyber Essentials Plus', waste_carrier_licence: 'Waste carrier licence' }
+const decisions = { bid: 'Bid', dont_bid: 'Don’t bid', check_first: 'Check this first' }
+const coverage = { preliminary: 'Preliminary notice match', partial: 'Partial document assessment', document_assessment: 'Document assessment' }
+const statuses = {
+  unknown: 'Company compliance not established',
+  company_reported_current: 'Current in your records · verify the evidence',
+  company_reported_failure: 'Your records indicate this requirement is unmet',
+  potentially_remediable: 'May be resolved before the buyer’s required stage',
+}
+const complianceReasons = {
+  expired: 'The recorded credential has expired.',
+  renewal_pending: 'Renewal is pending. Validity has not been confirmed.',
+  expires_before_required_date: 'The recorded credential expires before the required date.',
+  required_date_unknown: 'The date by which the credential must be valid is unconfirmed.',
+}
+const customerChecks = {
+  'Find a Tender does not establish whether its notice includes the entire buyer document pack.': 'The published notice may omit some buyer documents.',
+  'No readable tender pack is available from the notice.': 'The buyer’s tender pack still needs to be added.',
+  'Structured extraction is unavailable for this opportunity.': 'There is no document-backed assessment yet.',
+  'No mandatory checks were extracted. Confirm the pack before bidding.': 'Confirm that you have the complete pack before bidding.',
+}
+const states = { queued: 'Queued', running: 'Assessing', completed: 'Assessment available', failed: 'Needs attention', disabled: 'Analysis unavailable' }
+const deadline = value => value ? new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London',
+}).format(new Date(value)) + ' UK time' : 'Unconfirmed'
+const readableUpdate = message => message.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})/g, deadline)
+const titleDate = value => value && new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', timeZone: 'Europe/London',
+}).format(new Date(value))
+
+function contractValue(value) {
+  if (!value?.currency || value.amount == null || !Number.isFinite(Number(value.amount))) return 'Not published'
+  try {
+    return new Intl.NumberFormat('en-GB', { style: 'currency', currency: value.currency, maximumFractionDigits: 2 }).format(value.amount)
+  } catch {
+    return 'Not published'
+  }
+}
+
+export function PageHeading({ title, children, action }) {
+  return <header className="ss-page-heading">
+    <div><h1>{title}</h1><p>{children}</p></div>{action}
+  </header>
+}
+
+export function PackInput({ label, onFiles, busy, compact = false }) {
+  return <label className={`ss-upload ${compact ? 'ss-upload-compact' : ''} ${busy ? 'ss-upload-disabled' : ''}`}>
+    <UploadCloud size={compact ? 17 : 22} aria-hidden />
+    <span><strong>{label}</strong>{!compact && <small>PDF, DOCX or XLSX · select up to 8 files together</small>}</span>
+    <input type="file" multiple accept=".pdf,.docx,.xlsx" aria-label={label} disabled={busy}
+      onChange={event => {
+        const files = [...event.currentTarget.files]
+        event.currentTarget.value = ''
+        if (files.length) onFiles(files)
+      }} />
+  </label>
+}
+
+function Empty({ icon: Icon, title, children, action }) {
+  return <div className="ss-empty ss-card"><div className="ss-icon-tile"><Icon size={23} aria-hidden /></div>
+    <h2>{title}</h2><p>{children}</p>{action}</div>
+}
+
+export function Discover({ notices, upload, busy }) {
+  const real = notices.filter(item => item.source_url && !item.synthetic)
+  return <>
+    <section className="ss-discover-hero">
+      <div><h1>Discover opportunities</h1>
+        <p>Find public tenders that match what your company does. Open a notice to check the deadline, requirements and what to do next.</p></div>
+      <div className="ss-discover-upload"><h2>Already have a tender?</h2>
+        <p>Upload the documents to start an assessment.</p>
+        <PackInput label="Upload a tender you found elsewhere" onFiles={files => upload(null, files)} busy={busy} />
+      </div>
+    </section>
+    <section aria-labelledby="discover">
+      <div className="ss-section-heading"><div><h2 id="discover">Matched public notices</h2>
+        <p>Matches use your company keywords. Eligibility is assessed separately.</p></div>
+        <span className="ss-count">{real.length} {real.length === 1 ? 'match' : 'matches'}</span></div>
+      {real.length === 0 ? <Empty icon={Compass} title="No current keyword matches"
+        action={<a className="ss-button ss-secondary" href="#/company">Update company preferences</a>}>
+        Add the services your company provides to improve your matches, or upload a tender you already have.
+      </Empty> : <ul className="ss-list ss-opportunities">
+        {real.map(item => <li key={item.id} className="ss-card ss-opportunity">
+          <div className="ss-opportunity-content">
+            <p className="ss-buyer"><Building2 size={16} aria-hidden /> {item.buyer || 'Buyer not published'}</p>
+            <h3><a href={tenderLink(item.id)}>{item.title}</a></h3>
+            <p className="ss-scope">{item.scope || 'Scope not published in this notice.'}</p>
+            <div className="ss-match"><span>Matched on</span> {item.matched.map(word => <span className="ss-chip" key={word}>{word}</span>)}</div>
+          </div>
+          <div className="ss-opportunity-meta">
+            <dl><div><dt>Published deadline</dt><dd><CalendarDays size={15} aria-hidden /> {deadline(item.deadline)}</dd></div>
+              <div><dt>Published contract value</dt><dd>{contractValue(item.value)}</dd></div></dl>
+            <a className="ss-button ss-secondary" aria-label={`View opportunity: ${item.title}`} href={tenderLink(item.id)}>
+              View opportunity <ArrowRight size={16} aria-hidden /></a>
+          </div>
+        </li>)}
+      </ul>}
+    </section>
+  </>
+}
+
+export function Assessment({ opportunity, companyLink, upload, retry, busy }) {
+  const result = opportunity.assessment
+  const risks = result.findings.filter(item => ['risk', 'ambiguity', 'conflict', 'missing_referenced_document'].includes(item.kind))
+  const back = opportunity.synthetic ? ['#/demo', 'Demo journey'] : opportunity.pack ? ['#/tenders', 'My Tenders'] : ['#/discover', 'Discover']
+  const pack = opportunity.pack
+  const pending = ['queued', 'running'].includes(pack?.status)
+  const failed = ['failed', 'disabled'].includes(pack?.status)
+  const preliminary = result.coverage === 'preliminary'
+  return <section className="ss-assessment" aria-label="Assessment">
+    <a href={back[0]} className="ss-breadcrumb"><ArrowLeft size={16} aria-hidden /> {back[1]}</a>
+    <header className="ss-page-heading">
+      <div><p className="ss-buyer"><Building2 size={16} aria-hidden /> {opportunity.buyer || (opportunity.synthetic ? 'Westmere Council · fictional buyer' : opportunity.source_url ? 'Buyer not published' : 'Uploaded tender')}</p>
+        <h1>{opportunity.title}</h1></div>
+      <span className="ss-chip">{opportunity.synthetic ? 'Synthetic example' : opportunity.source_url ? 'Find a Tender' : 'Uploaded pack'}</span>
+    </header>
+    <section className={`ss-card ss-recommendation ss-recommendation-${result.decision}`} aria-labelledby="recommendation">
+      <div>
+        <span className="ss-eyebrow">{pending || failed ? 'Uploaded tender pack' : coverage[result.coverage]}</span>
+        <h2 id="recommendation">{pending ? 'Assessment in progress' : failed ? 'Assessment needs attention' : decisions[result.decision]}</h2>
+        <p>{pending ? 'Your documents are saved. The assessment will appear here when it’s complete.'
+          : failed ? 'Check the document status below for the processing issue.' : result.reason}</p>
+        {preliminary && !pending && !failed && <p>Check the buyer’s documents before relying on this preliminary assessment.</p>}
+      </div>
+      <dl className="ss-recommendation-meta"><div><dt>Submission deadline</dt><dd>{deadline(result.deadline)}</dd></div>
+        {result.deadline_source === 'buyer_addendum' && <p>Deadline comes from an explicit buyer addendum. Check the cited wording.</p>}
+        {result.deadline_options.length > 1 && !result.deadline && <p>Conflicting dates · {result.deadline_options.map(deadline).join(' or ')}</p>}</dl>
+    </section>
+    <div className="ss-assessment-grid">
+      <div className="ss-stack">
+        <section className="ss-card ss-body" aria-labelledby="mandatory-checks">
+          <h2 id="mandatory-checks">Mandatory requirements</h2>
+          {result.mandatory.length > 0 ? <ul className="ss-list ss-requirements">{result.mandatory.map((item, index) => <li key={index}>
+            <h3>{item.statement}</h3>
+            <p className={`ss-eligibility ss-eligibility-${item.company_status}`}>{statuses[item.company_status]}</p>
+            {(item.required_stage || complianceReasons[item.compliance_reason]) && <p className="ss-muted">
+              {item.required_stage && <>Required at {item.required_stage}. </>}{complianceReasons[item.compliance_reason]}</p>}
+            {item.guidance?.map(link => <a className="ss-inline-link" key={link.url} href={link.url} target="_blank" rel="noreferrer">
+              Official guidance for {link.label} <ArrowUpRight size={14} aria-hidden /></a>)}
+          </li>)}</ul> : opportunity.published_requirements?.length > 0
+            ? <><p>Requirements published in the notice. Check the full pack for mandatory conditions.</p>
+              <ul>{opportunity.published_requirements.map((text, index) => <li key={index}>{text}</li>)}</ul></>
+            : <p>{pending ? 'Requirements will appear after your documents have been assessed.' : failed ? 'Review the document issue before relying on eligibility checks.' : preliminary ? 'Add the full tender pack to identify mandatory requirements.' : 'No mandatory requirements were identified in the available documents.'}</p>}
+          <a className="ss-inline-link" href={companyLink}>Update company evidence <ArrowRight size={15} aria-hidden /></a>
+        </section>
+        {!pending && !failed && (result.limitations.length > 0 || risks.length > 0) && <section className="ss-card ss-body"><h2>Outstanding checks</h2>
+          <ul className="ss-check-list">{result.limitations.map(item => <li key={item}>{customerChecks[item] || item}</li>)}
+            {risks.map((item, index) => <li key={index}>{item.statement}</li>)}</ul>
+        </section>}
+        {(opportunity.scope || opportunity.source_url || opportunity.portal_url) && <details className="ss-card ss-disclosure">
+          <summary>Contract scope and official notice</summary>
+          {opportunity.scope && <p>{opportunity.scope}</p>}
+          <div className="ss-actions">
+            {opportunity.source_url && <a className="ss-inline-link" href={opportunity.source_url} target="_blank" rel="noreferrer">Open official notice <ArrowUpRight size={15} aria-hidden /></a>}
+            {opportunity.portal_url && <a className="ss-inline-link" href={opportunity.portal_url} target="_blank" rel="noreferrer">Open buyer portal <ArrowUpRight size={15} aria-hidden /></a>}
+          </div>
+        </details>}
+        {result.findings.length > 0 && <details className="ss-card ss-disclosure"><summary>Source evidence</summary>
+          <ul className="ss-list ss-evidence">{result.findings.map((item, index) => <li key={index}>
+            <strong>{item.statement}</strong>
+            {item.citations.map((citation, at) => <blockquote key={at}>{citation.excerpt}
+              <cite>{citation.filename} · v{citation.document_version} · {citation.location}</cite>
+            </blockquote>)}
+          </li>)}</ul>
+        </details>}
+      </div>
+      <aside className="ss-stack">
+        <section className="ss-card ss-body ss-next">
+          <div className="ss-icon-tile"><ArrowRight size={21} aria-hidden /></div>
+          <h2>Next action</h2><p>{pending ? 'You can keep browsing. Assistant will show an update when the assessment finishes.'
+            : failed ? 'Open the pack status and retry analysis or replace unreadable files.' : result.next_action}</p>
+          {opportunity.portal_url && <a className="ss-inline-link" href={opportunity.portal_url} target="_blank" rel="noreferrer">Open buyer portal <ArrowUpRight size={15} aria-hidden /></a>}
+        </section>
+        <section className="ss-card ss-body"><h2>Tender documents</h2>
+          <p>Add the buyer’s tender pack to assess its requirements. Analysis starts after upload.</p>
+          <PackInput label="Add tender pack" onFiles={files => upload(opportunity.id, files)} busy={busy} />
+          {pack && <details className="ss-pack" open={pack.status !== 'completed'}>
+            <summary>Pack v{pack.version} · {pack.status}</summary>
+            {pack.error && <p role="status">{pack.error}</p>}
+            {['failed', 'disabled'].includes(pack.status) && <button className="ss-button ss-secondary" onClick={() => retry(opportunity.id)}>Retry analysis</button>}
+            <ul>{pack.documents.map(item => <li key={item.filename}>
+              {item.filename} · v{item.version}{item.extraction_issue && ' · ' + item.extraction_issue}</li>)}</ul>
+          </details>}
+        </section>
+        <p className="ss-note">{result.interpretation}</p>
+      </aside>
+    </div>
+  </section>
+}
+
+export function SavedTenders({ tenders, details, upload, busy }) {
+  const entries = tenders.filter(item => !item.synthetic)
+  return <><PageHeading title="My Tenders" action={<PackInput label="Upload a tender" compact onFiles={files => upload(null, files)} busy={busy} />}>
+    Reopen tender packs you’ve uploaded and see what needs your attention.
+  </PageHeading>
+    {entries.length === 0 ? <Empty icon={FolderOpen} title="No uploaded tenders yet"
+      action={<a className="ss-button ss-secondary" href="#/discover">Browse opportunities</a>}>
+      Upload a tender pack from Discover or from an opportunity’s assessment.
+    </Empty> : <ul className="ss-list ss-stack">{entries.map(item => {
+      const result = details[item.id]?.assessment
+      const action = result?.next_action || ({
+        queued: 'Your documents are in the assessment queue.',
+        running: 'TenderIQ is checking the tender documents.',
+        failed: 'Open the assessment to see the upload or processing issue.',
+        disabled: 'Open the assessment to see why analysis is unavailable.',
+      })[item.pack_status] || 'Open the assessment to review its next action.'
+      return <li key={item.id} className="ss-card ss-summary-card">
+        <div><p className="ss-muted">{item.buyer || 'Tender pack'}</p><h2><a href={tenderLink(item.id)}>{item.title}</a></h2>
+          <p>{action}</p></div>
+        <div className="ss-stack"><span className="ss-chip">{states[item.pack_status] || 'Assessment pending'}</span>
+          <small>{deadline(result ? result.deadline : item.deadline)}</small>
+          <a className="ss-inline-link" href={tenderLink(item.id)}>Open assessment <ArrowRight size={16} aria-hidden /></a></div>
+      </li>
+    })}</ul>}
+  </>
+}
+
+function UpdateList({ alerts, markRead }) {
+  return <ul className="ss-list ss-stack">{alerts.map(item => <li className="ss-card ss-update" key={item.opportunity + item.release_id}>
+    <div className="ss-icon-tile"><Bell size={19} aria-hidden /></div>
+    <div><div className="ss-update-meta">{item.read_at ? 'Update' : 'New update'}{item.created_at && ' · ' + titleDate(item.created_at)}
+      {item.synthetic && <span className="ss-chip">Simulated</span>}</div>
+      <h3>{item.title || 'Tender update'}</h3><p><strong>{readableUpdate(item.message)}</strong></p><p>{item.next_action}</p>
+      <a className="ss-inline-link" href={tenderLink(item.opportunity)} onClick={() => markRead(item)}>Open update <ArrowRight size={16} aria-hidden /></a>
+    </div></li>)}</ul>
+}
+
+export function Assistant({ notifications, tenders, details, markRead }) {
+  const real = notifications.filter(item => !item.synthetic)
+  const demo = notifications.filter(item => item.synthetic)
+  const pending = tenders.filter(item => !item.synthetic && details[item.id]?.assessment.decision === 'check_first')
+  return <><PageHeading title="Assistant">Stay on top of published deadline changes, buyer amendments and checks that could affect your bid.</PageHeading>
+    <div className="ss-assistant-grid">
+      <section className="ss-stack"><h2>Tender updates</h2>
+        {real.length ? <UpdateList alerts={real} markRead={markRead} /> :
+          <Empty icon={Bell} title="You’re up to date">Buyer updates and completed assessments will appear here with a link to the tender and the next action.</Empty>}
+      </section>
+      <section className="ss-stack"><h2>Outstanding checks</h2>
+        {pending.length ? <ul className="ss-list ss-stack">{pending.map(item => <li className="ss-card ss-body" key={item.id}>
+          <h3>{item.title}</h3><p>{details[item.id].assessment.next_action}</p>
+          <a className="ss-inline-link" href={tenderLink(item.id)}>Review checks <ArrowRight size={16} aria-hidden /></a>
+        </li>)}</ul> : <Empty icon={ClipboardList} title="No checks to review">When an uploaded tender needs more information, its next action will appear here.</Empty>}
+      </section>
+    </div>
+    {demo.length > 0 && <section className="ss-stack"><div className="ss-section-heading"><div><h2>Demonstration updates</h2><p>Events from the fictional Westmere opportunity.</p></div></div>
+      <UpdateList alerts={demo} markRead={markRead} /></section>}
+  </>
+}
+
+export function Company({ value, onSave, returnTo }) {
+  const [keywords, setKeywords] = useState(value.keywords.join(', '))
+  const [records, setRecords] = useState(value.credentials)
+  return <>{returnTo && <a className="ss-breadcrumb" href={tenderLink(returnTo)}><ArrowLeft size={16} aria-hidden /> Back to assessment</a>}
+    <PageHeading title="Company">Save what your business supplies and the credentials it holds. TenderIQ uses these details to match notices and assess requirements.</PageHeading>
+    <form className="ss-company" onSubmit={event => {
+      event.preventDefault()
+      onSave({ keywords: keywords.split(/[\s,]+/).filter(Boolean), credentials: records })
+    }}>
+      <section className="ss-card ss-body"><div className="ss-icon-tile"><Building2 size={20} aria-hidden /></div>
+        <h2>Services and tender preferences</h2>
+        <label className="ss-field">What do you supply?
+          <input value={keywords} onChange={event => setKeywords(event.target.value)} aria-describedby="keyword-help" />
+        </label><p className="ss-note" id="keyword-help">Enter up to 12 matching terms, separated by commas, such as cloud, hosting or software.</p>
+      </section>
+      <section className="ss-card ss-body"><div className="ss-icon-tile"><CheckCircle2 size={20} aria-hidden /></div>
+        <h2>Certifications and licences</h2><p>Record the credentials that apply to your business. Add an expiry date when you mark one as held.</p>
+        {Object.entries(credentials).map(([key, name]) => <div className="ss-credential" key={key}>
+          <label className="ss-field">{name}<select value={records[key]?.status || ''} onChange={event => {
+            const next = { ...records }
+            if (event.target.value) next[key] = { status: event.target.value, expires_on: null }
+            else delete next[key]
+            setRecords(next)
+          }}>
+            <option value="">No evidence recorded</option><option value="held">Held</option>
+            <option value="not_held">Not held</option><option value="renewal_pending">Renewal pending</option>
+          </select></label>
+          {records[key]?.status === 'held' && <label className="ss-field">{name} expiry
+            <input type="date" required value={records[key].expires_on || ''} onChange={event => setRecords({
+              ...records, [key]: { status: 'held', expires_on: event.target.value },
+            })} /></label>}
+        </div>)}
+      </section>
+      <div className="ss-actions"><button className="ss-button ss-primary">Save company details</button>
+        {returnTo && <a className="ss-button ss-secondary" href={tenderLink(returnTo)}>Back to assessment</a>}</div>
+    </form>
+  </>
+}
+
+export function Demo({ resources, amendment, base }) {
+  return <>
+    <PageHeading title="Demo journey">Explore a prepared tender and see how changing company evidence affects the recommendation. This area uses fictional data.</PageHeading>
+    <section className="ss-card ss-body ss-demo-intro">
+      <div className="ss-icon-tile"><FlaskConical size={22} aria-hidden /></div>
+      <h2>Synthetic Westmere cloud hosting</h2>
+      <p>The example workspace includes a fictional company profile. Review the tender, check its licence requirement, then see how a buyer update reaches the Assistant.</p>
+      <ol className="ss-demo-steps">
+        <li>Open the example and read the recommendation and cited requirements.</li>
+        <li>Under Company, try setting the waste carrier licence to Not held, save and reopen the assessment.</li>
+        <li>Simulate a buyer amendment here, then open the corresponding update in Assistant.</li>
+      </ol>
+      <div className="ss-actions">
+        <a className="ss-button ss-primary" href={tenderLink(exampleTender)}>Open example assessment <ArrowRight size={16} aria-hidden /></a>
+        <button className="ss-button ss-secondary" onClick={amendment}>Simulate buyer amendment</button>
+        <a className="ss-inline-link" href="#/assistant">View Assistant</a>
+      </div>
+    </section>
+    {resources?.packs?.length > 0 && <details className="ss-card ss-disclosure"><summary>Synthetic test packs</summary>
+      <p>Download a pack, unzip it and select its files together when uploading.</p>
+      <ul className="ss-list ss-downloads">{resources.packs.map(({ filename, label }) => <li key={filename}>
+        <a className="ss-inline-link" href={base + '/demo/downloads/' + filename}><ArrowDownToLine size={16} aria-hidden /> {label} · ZIP</a>
+      </li>)}</ul>
+      {resources.answer_key && <a className="ss-inline-link" href={base + '/demo/downloads/expected-answers.md'}>Download expected answers</a>}
+    </details>}
+  </>
+}
+
+export function Welcome({ demo, start, signIn }) {
+  return <main className="ss-welcome"><div className="ss-welcome-card">
+    <div className="ss-icon-tile"><Compass size={30} aria-hidden /></div>
+    <strong className="ss-wordmark">Tender<span>IQ</span></strong>
+    <h1>Find tenders worth pursuing</h1>
+    <p>Discover public contracts, see what each buyer requires and know your next step before you spend time preparing a bid.</p>
+    <ul className="ss-list">
+      <li><Compass size={19} aria-hidden /> Find opportunities matched to your services.</li>
+      <li><FileText size={19} aria-hidden /> Assess tender packs and check the evidence.</li>
+      <li><Bell size={19} aria-hidden /> Track published changes and outstanding actions.</li>
+    </ul>
+    {demo ? <button className="ss-button ss-primary" onClick={start}>Open workspace <ArrowRight size={18} aria-hidden /></button> :
+      <form className="ss-stack" onSubmit={event => { event.preventDefault(); signIn(new FormData(event.currentTarget).get('token')) }}>
+        <label className="ss-field">Workspace access token<input name="token" type="password" required /></label>
+        <button className="ss-button ss-primary">Sign in</button>
+      </form>}
+    {demo && <small>Private preview · genuine notices and a separate fictional demo journey.</small>}
+  </div></main>
+}
