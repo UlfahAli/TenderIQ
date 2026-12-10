@@ -81,7 +81,7 @@ def parse_deadline(value):
     return None
 
 
-def assess(notice: Notice, profile, provider: AnalysisProvider | None):
+def assess(notice: Notice, profile, provider: AnalysisProvider | None, *, override_documents=None):
     limitations = list(notice.limitations)
     if not notice.documents and not limitations:
         limitations.append("No tender pack is available.")
@@ -110,7 +110,8 @@ def assess(notice: Notice, profile, provider: AnalysisProvider | None):
                             parse_deadline(finding.tender_date.original) == timestamp(date.isoformat())):
                         value = timestamp(date.isoformat())
                         deadlines.add(value)
-                        if finding.tender_date.supersedes_previous and any(re.search(
+                        if finding.tender_date.supersedes_previous and any(
+                            (not notice.url or ref.document_id in (override_documents or ())) and re.search(
                             r"^Buyer addendum(?: [\w-]+)? (?:replaces|supersedes) the (?:original|previous) submission deadline",
                             ref.excerpt, re.I,
                         ) for ref in finding.evidence):
@@ -125,7 +126,8 @@ def assess(notice: Notice, profile, provider: AnalysisProvider | None):
                 findings.append({"kind": finding.kind, "statement": finding.statement, "certainty": finding.certainty,
                                  "citations": citations})
     deadline_options = sorted(deadlines | ({notice.deadline} if notice.deadline else set()))
-    deadline = (next(iter(overrides)) if len(overrides) == 1 else
+    verified_override = len(overrides) == 1 and (not notice.url or len(deadline_options) <= 2)
+    deadline = (next(iter(overrides)) if verified_override else
                 deadline_options[0] if len(deadline_options) == 1 else None)
     deadline_conflict = len(deadline_options) > 1 and deadline is None
     if deadline_conflict:
@@ -154,25 +156,34 @@ def assess(notice: Notice, profile, provider: AnalysisProvider | None):
         limitations.append("No mandatory checks were extracted. Confirm the pack before bidding.")
     if notice.status not in {"active", "cancelled", "complete", "unsuccessful", "withdrawn"}:
         limitations.append("The notice does not establish whether submissions are open.")
-    if notice.status in {"cancelled", "complete", "unsuccessful", "withdrawn"} or (deadline and deadline <= datetime.now(timezone.utc).isoformat()):
+    if deadline_conflict:
+        decision, reason, action = "check_first", "The sources disagree about the submission deadline. No superseding date could be verified.", "Confirm which deadline governs with the buyer."
+    elif notice.status in {"cancelled", "complete", "unsuccessful", "withdrawn"} or (deadline and deadline <= datetime.now(timezone.utc).isoformat()):
         decision, reason, action = "dont_bid", "The latest notice is closed or the submission deadline has passed.", "Check the official notice."
     elif failures and not limitations and not unresolved:
-        decision, reason, action = "dont_bid", "Company records indicate a stated mandatory condition is unmet.", "Verify the company record before committing bid effort."
-    elif deadline_conflict:
-        decision, reason, action = "check_first", "The sources disagree about the submission deadline.", "Confirm which deadline governs with the buyer."
+        decision, reason, action = "dont_bid", "Company records indicate a stated mandatory condition is unmet: " + failures[0]["statement"], "Verify the company record before committing bid effort."
     elif failures:
-        decision, reason, action = "check_first", "Company records show a potential mandatory blocker, and the source pack has unresolved issues.", "Confirm the governing requirement and company evidence."
+        decision, reason, action = "check_first", "Company records show a potential mandatory blocker: " + failures[0]["statement"] + " The pack also has unresolved checks.", "Confirm the governing requirement and company evidence."
     elif any(item["company_status"] == "potentially_remediable" or item["compliance_reason"] == "renewal_pending"
              for item in unknown):
         decision, reason, action = "check_first", "A required credential may still be obtained or renewed.", "Confirm the evidence will be available by the buyer’s required stage."
-    elif limitations or unresolved or unknown or not mandatory:
-        decision, reason, action = "check_first", "Important tender or company evidence needs checking.", "Open the missing information and confirm the outstanding checks."
+    elif unresolved:
+        decision, reason, action = "check_first", unresolved[0]["statement"], "Resolve the cited document issue before committing bid effort."
+    elif unknown:
+        decision, reason, action = "check_first", "Company compliance is not established for: " + unknown[0]["statement"], "Confirm the required company evidence."
+    elif limitations or not mandatory:
+        reason = ("The full tender pack has not been verified." if not findings else
+                  limitations[0] if limitations else "The available evidence does not establish all mandatory requirements.")
+        decision, action = "check_first", "Confirm the complete tender pack and any mandatory conditions."
     else:
         decision, reason, action = "bid", "Matched your preferences and the available company records cover the extracted mandatory checks.", "Verify the original evidence and decide whether to proceed."
     if not notice.documents and notice.url and decision == "check_first":
         action = "Open the buyer portal or official notice and add the complete tender pack."
     return {"decision": decision, "reason": reason, "next_action": action, "deadline": deadline,
-            "deadline_options": deadline_options, "deadline_source": "buyer_addendum" if len(overrides) == 1 else None, "mandatory": mandatory, "findings": findings,
+            "deadline_options": deadline_options, "deadline_source": "buyer_addendum" if verified_override else None,
+            "published_deadline": notice.deadline if notice.url else None,
+            "document_deadlines": sorted(deadlines), "deadline_conflict": deadline_conflict,
+            "verified_revised_deadline": deadline if verified_override and notice.url else None, "mandatory": mandatory, "findings": findings,
             "limitations": list(dict.fromkeys(limitations)), "unknown_count": len(unknown),
             "coverage": "preliminary" if not findings else ("partial" if limitations or unresolved else "document_assessment"),
             "interpretation": "Customer verification required. Company records are self-reported."}

@@ -120,6 +120,8 @@ Use **Open synthetic demo**, then open **Synthetic Westmere cloud hosting**. Che
 
 The public feed poller uses Find a Tender OCDS release packages without credentials. Run `python -m app.self_service.sync` with the same database to poll every five minutes. Each poll reads at most two 20-release tender pages. Direct supported documents can be fetched only from the official host, with bounded sizes and no redirects. Third-party portals, comprehensive backfill, OCR and email delivery are outside this slice. Notifications are in-app.
 
+Each file uploaded to an official notice is checked against tender references, the title and contracting authority. An uncertain pack needs customer confirmation. A conflicting pack can only be assessed separately. The published deadline stays visible. A revised date requires an independently matched, cited document with explicit replacement wording. This check establishes a document match, but does not authenticate its issuer.
+
 Run backend tests with `python -m pytest -q`. Run the self-service browser test with `npm --prefix frontend run test:browser -- --config playwright.self-service.config.mjs` from the repository root, or `npx playwright test --config playwright.self-service.config.mjs` from `frontend`. Build the self-service frontend first.
 
 ### Milestone 4 uploads and extraction

@@ -64,6 +64,15 @@ def initialize():
             reference TEXT NOT NULL, created_at TEXT NOT NULL
         );
         """)
+        db.execute("BEGIN IMMEDIATE")
+        for table, fields in {
+            "pack_job": ("identity", "quarantined_at"),
+            "notification": ("superseded_at", "fingerprint"),
+        }.items():
+            existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+            for field in fields:
+                if field not in existing:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT")
 
 
 def audit(db, org, actor, event, reference):
@@ -118,7 +127,7 @@ def ingest(db, notice):
         row = db.execute("SELECT body FROM opportunity_revision WHERE opportunity=? AND release_id=?",
                          (notice.key, notice.release_id)).fetchone()
         historical = json.loads(row["body"])
-        metadata = ("portal_url", "value", "requirements", "document_links", "buyer")
+        metadata = ("portal_url", "value", "requirements", "document_links", "buyer", "buyer_id", "buyer_reference")
         if any(field not in historical for field in metadata):
             historical.update({field: getattr(notice, field) for field in metadata if field not in historical})
             db.execute("UPDATE opportunity_revision SET body=? WHERE opportunity=? AND release_id=?",

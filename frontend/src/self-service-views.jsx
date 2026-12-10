@@ -25,7 +25,7 @@ const customerChecks = {
   'Structured extraction is unavailable for this opportunity.': 'There is no document-backed assessment yet.',
   'No mandatory checks were extracted. Confirm the pack before bidding.': 'Confirm that you have the complete pack before bidding.',
 }
-const states = { queued: 'Queued', running: 'Assessing', completed: 'Assessment available', failed: 'Needs attention', disabled: 'Analysis unavailable' }
+const states = { identity_pending: 'Identity confirmation required', identity_mismatch: 'Different opportunity', identity_unverified: 'Documents need verification', queued: 'Queued', running: 'Assessing', completed: 'Assessment available', failed: 'Needs attention', disabled: 'Analysis unavailable' }
 const deadline = value => value ? new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London',
 }).format(new Date(value)) + ' UK time' : 'Unconfirmed'
@@ -88,8 +88,8 @@ export function Discover({ notices, upload, busy }) {
       </Empty> : <ul className="ss-list ss-opportunities">
         {real.map(item => <li key={item.id} className="ss-card ss-opportunity">
           <div className="ss-opportunity-content">
-            <p className="ss-buyer"><Building2 size={16} aria-hidden /> {item.buyer || 'Buyer not published'}</p>
-            <h3><a href={tenderLink(item.id)}>{item.title}</a></h3>
+            <p className="ss-buyer"><Building2 size={16} aria-hidden /> Contracting authority: {item.buyer || 'Not published'}</p>
+            <h3><a href={tenderLink(item.id)}><span className="ss-eyebrow">Tender title</span><br />{item.title}</a></h3>
             <p className="ss-scope">{item.scope || 'Scope not published in this notice.'}</p>
             <div className="ss-match"><span>Matched on</span> {item.matched.map(word => <span className="ss-chip" key={word}>{word}</span>)}</div>
           </div>
@@ -105,12 +105,13 @@ export function Discover({ notices, upload, busy }) {
   </>
 }
 
-export function Assessment({ opportunity, companyLink, upload, retry, busy }) {
+export function Assessment({ opportunity, companyLink, upload, retry, confirmIdentity, separatePack, busy }) {
   const result = opportunity.assessment
   const risks = result.findings.filter(item => ['risk', 'ambiguity', 'conflict', 'missing_referenced_document'].includes(item.kind))
   const back = opportunity.synthetic ? ['#/demo', 'Demo journey'] : opportunity.pack ? ['#/tenders', 'My Tenders'] : ['#/discover', 'Discover']
   const pack = opportunity.pack
   const pending = ['queued', 'running'].includes(pack?.status)
+  const needsIdentity = ['identity_pending', 'identity_mismatch', 'identity_unverified'].includes(pack?.status)
   const failed = ['failed', 'disabled'].includes(pack?.status)
   const preliminary = result.coverage === 'preliminary'
   return <section className="ss-assessment" aria-label="Assessment">
@@ -120,6 +121,22 @@ export function Assessment({ opportunity, companyLink, upload, retry, busy }) {
         <h1>{opportunity.title}</h1></div>
       <span className="ss-chip">{opportunity.synthetic ? 'Synthetic example' : opportunity.source_url ? 'Find a Tender' : 'Uploaded pack'}</span>
     </header>
+    {needsIdentity && <section className="ss-card ss-body" aria-label="Document identity">
+      <h2>{states[pack.status]}</h2>
+      <p>{result.reason}</p>
+      {pack.identity && <ul className="ss-check-list">{pack.documents.map(doc => {
+        const identity = pack.identity.documents[doc.document_id]
+        return <li key={doc.document_id}><strong>{doc.filename}</strong> · {identity.outcome}
+          {identity.evidence.length > 0 && <p>{identity.evidence.join(' · ')}</p>}
+          {identity.conflicts.map(reason => <p key={reason}>{reason}</p>)}
+          {!identity.evidence.length && !identity.conflicts.length && <p>No tender identifier found.</p>}
+        </li>
+      })}</ul>}
+      {pack.status === 'identity_pending' && <button className="ss-button ss-secondary" disabled={busy}
+        onClick={() => confirmIdentity(opportunity.id, pack.version)}>Confirm these documents belong to this tender</button>}
+      {pack.status === 'identity_mismatch' && <button className="ss-button ss-secondary" disabled={busy}
+        onClick={() => separatePack(opportunity.id, pack.version)}>Assess documents separately</button>}
+    </section>}
     <section className={`ss-card ss-recommendation ss-recommendation-${result.decision}`} aria-labelledby="recommendation">
       <div>
         <span className="ss-eyebrow">{pending || failed ? 'Uploaded tender pack' : coverage[result.coverage]}</span>
@@ -128,9 +145,16 @@ export function Assessment({ opportunity, companyLink, upload, retry, busy }) {
           : failed ? 'Check the document status below for the processing issue.' : result.reason}</p>
         {preliminary && !pending && !failed && <p>Check the buyer’s documents before relying on this preliminary assessment.</p>}
       </div>
-      <dl className="ss-recommendation-meta"><div><dt>Submission deadline</dt><dd>{deadline(result.deadline)}</dd></div>
-        {result.deadline_source === 'buyer_addendum' && <p>Deadline comes from an explicit buyer addendum. Check the cited wording.</p>}
-        {result.deadline_options.length > 1 && !result.deadline && <p>Conflicting dates · {result.deadline_options.map(deadline).join(' or ')}</p>}</dl>
+      <dl className="ss-recommendation-meta">
+        {opportunity.source_url && <div><dt>Published procurement deadline</dt><dd>{deadline(result.published_deadline)}</dd></div>}
+        {result.verified_revised_deadline && <div><dt>Verified revised deadline</dt><dd>{deadline(result.verified_revised_deadline)}</dd></div>}
+        {opportunity.source_url && result.document_deadlines.length > 0 &&
+          <div><dt>Document-stated deadline{result.document_deadlines.length > 1 ? 's' : ''}</dt>
+            <dd>{result.document_deadlines.map(deadline).join(' or ')}</dd></div>}
+        {!opportunity.source_url && <div><dt>Submission deadline</dt><dd>{deadline(result.deadline)}</dd></div>}
+        {result.deadline_source === 'buyer_addendum' && !opportunity.source_url && <p>Deadline comes from an explicit buyer addendum. Check the cited wording.</p>}
+        {result.deadline_conflict && <p>Unresolved deadline discrepancy. Confirm with the buyer.</p>}
+      </dl>
     </section>
     <div className="ss-assessment-grid">
       <div className="ss-stack">
@@ -178,7 +202,7 @@ export function Assessment({ opportunity, companyLink, upload, retry, busy }) {
           {opportunity.portal_url && <a className="ss-inline-link" href={opportunity.portal_url} target="_blank" rel="noreferrer">Open buyer portal <ArrowUpRight size={15} aria-hidden /></a>}
         </section>
         <section className="ss-card ss-body"><h2>Tender documents</h2>
-          <p>Add the buyer’s tender pack to assess its requirements. Analysis starts after upload.</p>
+          <p>Add the buyer’s tender pack to assess its requirements. Some buyer portals require supplier registration before you can download the files.</p>
           <PackInput label="Add tender pack" onFiles={files => upload(opportunity.id, files)} busy={busy} />
           {pack && <details className="ss-pack" open={pack.status !== 'completed'}>
             <summary>Pack v{pack.version} · {pack.status}</summary>
@@ -234,7 +258,11 @@ function UpdateList({ alerts, markRead }) {
 export function Assistant({ notifications, tenders, details, markRead }) {
   const real = notifications.filter(item => !item.synthetic)
   const demo = notifications.filter(item => item.synthetic)
-  const pending = tenders.filter(item => !item.synthetic && details[item.id]?.assessment.decision === 'check_first')
+  const pending = tenders.filter(item => {
+    const assessment = details[item.id]?.assessment
+    return !item.synthetic && assessment?.decision === 'check_first' &&
+      !real.some(update => update.opportunity === item.id && update.next_action === assessment.next_action)
+  })
   return <><PageHeading title="Assistant">Stay on top of published deadline changes, buyer amendments and checks that could affect your bid.</PageHeading>
     <div className="ss-assistant-grid">
       <section className="ss-stack"><h2>Tender updates</h2>

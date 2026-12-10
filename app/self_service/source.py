@@ -73,6 +73,8 @@ class Notice:
     requirements: tuple[str, ...] = ()
     document_links: tuple[str, ...] = ()
     buyer: str | None = None
+    buyer_id: str | None = None
+    buyer_reference: str | None = None
 
 
 def public_link(value):
@@ -129,7 +131,9 @@ def from_release(release, *, load_documents=True, fetch=download):
                         if item.get("documentType") in {"economicSelectionCriteria", "technicalSelectionCriteria"}
                         and isinstance(item.get("description"), str)),
                   tuple(sorted({item["url"] for item in tender.get("documents", []) if isinstance(item.get("url"), str)})),
-                  buyer[:300] if isinstance(buyer, str) else None)
+                  buyer[:300] if isinstance(buyer, str) else None,
+                  str((release.get("buyer") or {}).get("id") or "")[:300] or None,
+                  str(tender.get("id") or "")[:300] or None)
 
 
 def release_page(url, get=download):

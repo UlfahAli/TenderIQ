@@ -45,7 +45,7 @@ def test_multi_upload_versions_duplicates_profile_reuse_and_private_access(custo
     assert current["pack"]["status"] == "completed"
     assert current["assessment"]["mandatory"][0]["citations"][0]["location"] == "paragraph:1"
     assert any(item["kind"] == "desirable_requirement" for item in current["assessment"]["findings"])
-    assert any(alert["message"] == "Assessment complete." for alert in client.get(BASE + "/workspace", headers=auth).json()["notifications"])
+    assert any(alert["message"].startswith("Assessment needs a check.") for alert in client.get(BASE + "/workspace", headers=auth).json()["notifications"])
     assert client.put(BASE + "/company", headers=auth, json={**PROFILE,
         "credentials": {"cyber_essentials_plus": {"status": "not_held"}}}).status_code == 200
     assert client.get(route, headers=auth).json()["assessment"]["decision"] == "dont_bid"

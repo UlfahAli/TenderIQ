@@ -67,8 +67,8 @@ test('a customer uploads a pack they found elsewhere in one action', async ({ pa
     await page.getByRole('link', { name: 'Open assessment' }).click()
     await expect(assessment.getByRole('heading', { name: 'ITT', exact: true, level: 1 })).toBeVisible()
     await page.getByRole('link', { name: 'Assistant', exact: true }).click()
-    await expect(page.getByText('Assessment complete.', { exact: true })).toBeVisible()
-    await page.getByRole('listitem').filter({ hasText: 'Assessment complete.' }).getByRole('link', { name: 'Open update' }).click()
+    await expect(page.getByText(/Assessment needs a check\./)).toBeVisible()
+    await page.getByRole('listitem').filter({ hasText: 'Assessment needs a check.' }).getByRole('link', { name: 'Open update' }).click()
     await assessment.getByText('Source evidence', { exact: true }).click()
     await expect(assessment.getByText(/Buyer Addendum 01.pdf · v1 · page:1/)).toBeVisible()
   } finally {
@@ -83,7 +83,7 @@ test('Discover identifies a public notice and opens its named preliminary assess
   const discovery = page.getByRole('region', { name: 'Matched public notices' })
   await expect(discovery.getByText('Browser Test Council')).toBeVisible()
   await expect(discovery.getByText('£80,000')).toBeVisible()
-  await expect(discovery.getByText('Cloud service notice', { exact: true })).toBeVisible()
+  await expect(discovery.getByRole('heading', { name: 'Tender title Cloud service notice' })).toBeVisible()
   await expect(page.getByText('Synthetic Westmere cloud hosting')).toHaveCount(0)
   await page.getByRole('link', { name: 'View opportunity: Cloud service notice' }).click()
   await expect(page.getByRole('heading', { name: 'Cloud service notice', level: 1 })).toBeVisible()
@@ -101,4 +101,28 @@ test('workspace navigation remains usable on a narrower screen', async ({ page }
   expect(hasHorizontalOverflow).toBe(false)
   await page.getByRole('link', { name: 'Company', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Company', level: 1 })).toBeVisible()
+})
+
+test('an unrelated synthetic pack cannot change a public tender deadline', async ({ page }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'tenderiq-identity-'))
+  try {
+    execFileSync('python', ['-m', 'tests.fixtures.milestone4_packs', directory], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Open workspace' }).click()
+    await page.getByRole('link', { name: 'View opportunity: Cloud service notice' }).click()
+    await page.locator('input[type=file]').setInputFiles([
+      join(directory, 'formal-override', 'ITT.pdf'),
+      join(directory, 'formal-override', 'Buyer Addendum 01.pdf'),
+    ])
+    const identity = page.getByRole('region', { name: 'Document identity' })
+    await expect(identity.getByRole('button', { name: 'Assess documents separately' })).toBeVisible()
+    await expect(identity.getByText('Buyer Addendum 01.pdf')).toBeVisible()
+    await expect(page.getByText('Published procurement deadline')).toBeVisible()
+    await expect(page.getByText(/2 Jan 2099/)).toBeVisible()
+    await expect(page.getByText('Verified revised deadline')).toHaveCount(0)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

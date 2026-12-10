@@ -17,8 +17,9 @@ from app.store import now
 from app.self_service.decision import assess
 from app.self_service.demo import SyntheticProvider
 from app.self_service.live import MODEL, RESERVE_MICRO_USD, OpenAIProvider, TransientError
-from app.self_service.packs import latest_pack, pack_notice
+from app.self_service.packs import identity_allows, latest_pack, pack_notice, verified_override_documents
 from app.self_service.store import audit, company, initialize, transaction
+from app.self_service.updates import publish_update
 
 MAX_ATTEMPTS = 3
 WALL_SECONDS = 40
@@ -84,9 +85,16 @@ def claim(mode):
     with transaction(write=True) as db:
         at = now()
         db.execute("""UPDATE pack_job SET status='failed',error='Analysis was interrupted. Upload a new revision to try again.'
-                      WHERE status='running' AND lease_until<=? AND attempts>=?""", (at, MAX_ATTEMPTS))
+                      WHERE status='running' AND lease_until<=? AND attempts>=? AND quarantined_at IS NULL""", (at, MAX_ATTEMPTS))
         job = db.execute("""SELECT j.* FROM pack_job AS j
-            WHERE j.version=(SELECT MAX(version) FROM pack_job WHERE org=j.org AND opportunity=j.opportunity)
+            WHERE j.quarantined_at IS NULL
+              AND j.version=(SELECT MAX(version) FROM pack_job WHERE org=j.org
+                             AND opportunity=j.opportunity AND quarantined_at IS NULL)
+              AND (NOT EXISTS (SELECT 1 FROM opportunity_revision WHERE opportunity=j.opportunity
+                               AND json_extract(body,'$.url') IS NOT NULL)
+                   OR (json_extract(j.identity,'$.outcome') IN ('matched','confirmed')
+                       AND j.notice_release=(SELECT release_id FROM opportunity_revision
+                           WHERE opportunity=j.opportunity ORDER BY published DESC,release_id DESC LIMIT 1)))
               AND ((status IN ('queued','disabled') AND (available_at IS NULL OR available_at<=?))
                     OR (status='running' AND lease_until<=?))
               AND (? != 'disabled' OR status!='disabled')
@@ -134,7 +142,7 @@ def process_one(mode, execute=timed_extract):
         queued = outcome.get("retry") and job["attempts"] < MAX_ATTEMPTS
         status = "queued" if queued else ("completed" if outcome.get("result") else "failed")
         saved = db.execute("""UPDATE pack_job SET status=?,result=?,error=?,usage=?,available_at=?,
-                              lease=NULL,lease_until=NULL WHERE lease=? AND status='running' AND lease_until>?""",
+                              lease=NULL,lease_until=NULL WHERE lease=? AND status='running' AND lease_until>? AND quarantined_at IS NULL""",
                            (status, outcome.get("result"), outcome.get("error"), json.dumps(usage),
                             later(5 * 2 ** (job["attempts"] - 1)) if queued else None, job["lease"], now()))
         if saved.rowcount and status != "queued":
@@ -144,38 +152,46 @@ def process_one(mode, execute=timed_extract):
 
 def notify(db, job, status, outcome, docs):
     org, key = job["org"], job["opportunity"]
-    if latest_pack(db, org, key)["version"] != job["version"]:
+    pack = latest_pack(db, org, key)
+    if not pack or pack["version"] != job["version"]:
         return
-    reference = f"pack-{job['version']}"
-    audit(db, org, "worker", "assessment_" + status, f"{key}:{reference}")
-    if status == "completed":
-        notice = pack_notice(db, org, key, job["notice_release"], tuple(docs))
-        assessment = assess(notice, company(db, org), FakeAnalysisProvider(outcome["result"].encode()))
-        alerts = [("completed", "Assessment complete.", "Review the recommendation and supporting evidence.")]
-        previous = db.execute("""SELECT notice_release,documents,result FROM pack_job
-                                 WHERE org=? AND opportunity=? AND version<? AND status='completed'
-                                 ORDER BY version DESC LIMIT 1""", (org, key, job["version"])).fetchone()
-        prior = None
-        if previous:
-            prior_docs = tuple(ExtractedDocument(**{k: v for k, v in item.items() if k != "digest"})
-                               for item in json.loads(previous["documents"]).values())
-            prior_notice = pack_notice(db, org, key, previous["notice_release"], prior_docs)
-            prior = assess(prior_notice, company(db, org), FakeAnalysisProvider(previous["result"].encode()))
-        if prior and assessment["deadline"] and prior["deadline"] and assessment["deadline"] != prior["deadline"]:
-            alerts.append(("deadline", "The deadline changed in the uploaded documents.",
-                           "Check the revised deadline and cited document."))
-        failures = {item["statement"] for item in assessment["mandatory"] if item["company_status"] == "company_reported_failure"}
-        prior_failures = {item["statement"] for item in prior["mandatory"] if item["company_status"] == "company_reported_failure"} if prior else set()
-        if failures - prior_failures:
-            alerts.append(("blocker", "A mandatory blocker was identified.", "Check the buyer requirement and your company evidence."))
-        if assessment["coverage"] != "document_assessment" or assessment["unknown_count"]:
-            alerts.append(("missing", "Important tender or company information needs checking.", "Review the missing information before deciding."))
+    notice = pack_notice(db, org, key, job["notice_release"], tuple(docs))
+    if not identity_allows(pack, notice):
+        return
+    audit(db, org, "worker", "assessment_" + status, f"{key}:pack-{job['version']}")
+    if status != "completed":
+        publish_update(db, org, key, job["version"], "Assessment could not be completed.",
+                       outcome["error"], "Review the uploaded files before retrying.")
+        return
+    result = assess(notice, company(db, org), FakeAnalysisProvider(outcome["result"].encode()),
+                    override_documents=verified_override_documents(pack, notice))
+    evidence = []
+    if result["deadline_conflict"]:
+        message = "Conflicting submission deadlines."
+        why = "Published and/or document dates disagree: " + ", ".join(result["deadline_options"]) + "."
+        evidence = result["deadline_options"]
+    elif result["verified_revised_deadline"] and result["verified_revised_deadline"] != result["published_deadline"]:
+        message = "Verified buyer addendum changes the deadline."
+        why = (f"The published date was {result['published_deadline'] or 'not available'}; "
+               f"the verified addendum states {result['verified_revised_deadline']}.")
+        evidence = result["deadline_options"]
+    elif any(item["company_status"] == "company_reported_failure" for item in result["mandatory"]):
+        message = "Mandatory eligibility barrier."
+        blocker = next(item for item in result["mandatory"] if item["company_status"] == "company_reported_failure")
+        citation = blocker["citations"][0]
+        why = f"{blocker['statement']} ({citation['filename']}, {citation['location']})"
+        evidence = [citation["excerpt"]]
+    elif result["decision"] == "check_first":
+        message = "Assessment needs a check."
+        why = result["reason"]
+        evidence = sorted({item["statement"] for item in result["mandatory"]
+                           if item["company_status"] != "company_reported_current"})
+        evidence.extend(result["limitations"])
     else:
-        alerts = [("failed", "Assessment could not be completed.", outcome["error"])]
-    for kind, message, action in alerts:
-        db.execute("""INSERT OR IGNORE INTO notification
-            (org, opportunity, release_id, message, next_action, created_at) VALUES (?,?,?,?,?,?)""",
-                   (org, key, reference + "-" + kind, message, action, now()))
+        message = "Assessment complete."
+        why = result["reason"]
+        evidence = [result["deadline"]]
+    publish_update(db, org, key, job["version"], message, why, result["next_action"], evidence)
 
 
 def main():

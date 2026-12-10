@@ -165,7 +165,16 @@ function App() {
   if (!workspace) view = !error && <p role="status" className="ss-muted">Loading your workspace…</p>
   else if (route.page === 'tender') view = detail?.id === route.id
     ? <Assessment opportunity={detail} companyLink={'#/company?from=' + encodeURIComponent(detail.id)}
-        upload={upload} busy={uploading} retry={key => update(async () => {
+        upload={upload} busy={uploading} confirmIdentity={(key, version) => update(async () => {
+          await call('/opportunities/' + encodeURIComponent(key) + '/pack/' + version + '/confirm', token, { method: 'POST' })
+          await refresh()
+        }, 'Document identity confirmed. Assessment queued.')}
+        separatePack={(key, version) => update(async () => {
+          const result = await call('/opportunities/' + encodeURIComponent(key) + '/pack/' + version + '/separate', token, { method: 'POST' })
+          window.location.hash = tenderLink(result.id)
+          await refresh()
+        }, 'A separate assessment was created.')}
+        retry={key => update(async () => {
           await call('/opportunities/' + encodeURIComponent(key) + '/pack/retry', token, { method: 'POST' })
           await refresh()
         }, 'Assessment queued again.')} />

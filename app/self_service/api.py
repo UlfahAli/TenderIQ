@@ -20,7 +20,8 @@ from app.analysis.sources import ExtractedDocument
 from app.store import now, token_hash
 from app.self_service.decision import assess, match
 from app.self_service.demo import KEY, ORG, SyntheticProvider, synthetic_notice
-from app.self_service.packs import add_pack, latest_pack, pack_notice, private_notice, read_files, view
+from app.self_service.packs import (add_pack, identity_allows, latest_pack, pack_notice, private_notice,
+                                    read_files, verified_override_documents, view)
 from app.self_service.store import audit, company, ingest, initialize, latest, opportunities, save_company, transaction
 
 DEMO_ID = "synthetic-customer"
@@ -177,7 +178,7 @@ def workspace(user: User, db: DB):
     notices.sort(key=lambda item: (not item["synthetic"], item["deadline"] or "9999-01-01", item["title"]))
     alerts = [dict(row) for row in db.execute(
         """SELECT opportunity, release_id, message, next_action, created_at, read_at
-           FROM notification WHERE org = ? ORDER BY created_at DESC, release_id DESC LIMIT 50""",
+           FROM notification WHERE org = ? AND superseded_at IS NULL ORDER BY created_at DESC, release_id DESC LIMIT 50""",
         (user["org"],),
     )]
     uploads = [notice_view(private_notice(db, user["org"], row["id"]), []) for row in db.execute(
@@ -191,7 +192,7 @@ def workspace(user: User, db: DB):
 
     tenders = {}
     for row in db.execute(
-        "SELECT opportunity FROM pack_job WHERE org=? GROUP BY opportunity ORDER BY MAX(created_at) DESC LIMIT 50", (user["org"],)
+        "SELECT opportunity FROM pack_job WHERE org=? AND quarantined_at IS NULL GROUP BY opportunity ORDER BY MAX(created_at) DESC LIMIT 50", (user["org"],)
     ):
         key = row["opportunity"]
         notice = known.get(key) or private_notice(db, user["org"], key)
@@ -223,20 +224,65 @@ def opportunity(key: str, user: User, db: DB):
     notice, matched = visible_notice(db, user, key, profile)
     pack = latest_pack(db, user["org"], key)
     provider = SyntheticProvider() if notice.key == KEY and not pack else None
-    if pack and pack["status"] == "completed":
+    trusted = pack and identity_allows(pack, notice)
+    if trusted and pack["status"] == "completed":
         doc_rows = json.loads(pack["documents"]).values()
         docs = tuple(ExtractedDocument(**{k: v for k, v in item.items() if k != "digest"}) for item in doc_rows)
         notice = pack_notice(db, user["org"], key, pack["notice_release"], docs)
         provider = FakeAnalysisProvider(pack["result"].encode())
-    return {**notice_view(notice, matched), "company_version": profile["version"], "pack": view(pack),
-            "assessment": assess(notice, profile, provider)}
+    assessment = assess(notice, profile, provider,
+                        override_documents=verified_override_documents(pack, notice) if trusted else set())
+    pack_data = view(pack)
+    if pack and not trusted and notice.url:
+        if pack_data["status"] not in {"identity_pending", "identity_mismatch"}:
+            pack_data["status"] = "identity_unverified"
+        assessment["reason"] = "The uploaded documents are not verified against this tender. The published notice remains the basis of this assessment."
+        assessment["next_action"] = ("Upload the correct buyer pack or assess these documents separately."
+                                     if pack_data["status"] == "identity_mismatch" else
+                                     "Check the document identifiers and confirm the tender."
+                                     if pack_data["status"] == "identity_pending" else
+                                     "Upload documents for the current published notice.")
+    return {**notice_view(notice, matched), "company_version": profile["version"], "pack": pack_data,
+            "assessment": assessment}
 
 
 @app.post("/api/self-service/opportunities/{key}/pack", status_code=202)
 def upload_pack(key: str, files: Annotated[list[UploadFile], File()], user: User, db: DB):
     notice, _ = visible_notice(db, user, key, company(db, user["org"]))
-    pack, duplicates = add_pack(db, user, key, notice.release_id, read_files(files))
+    pack, duplicates = add_pack(db, user, key, notice.release_id, read_files(files), notice=notice)
     return {"id": key, "pack": pack, "duplicates": duplicates}
+
+
+@app.post("/api/self-service/opportunities/{key}/pack/{version}/confirm", status_code=202)
+def confirm_pack(key: str, version: int, user: User, db: DB):
+    notice, _ = visible_notice(db, user, key, company(db, user["org"]))
+    pack = latest_pack(db, user["org"], key)
+    if (not pack or pack["version"] != version or pack["status"] != "identity_pending"
+            or pack["notice_release"] != notice.release_id):
+        raise HTTPException(409, "This pack is no longer awaiting confirmation for the current notice.")
+    identity = json.loads(pack["identity"])
+    if identity["outcome"] != "uncertain":
+        raise HTTPException(409, "A document mismatch cannot be confirmed.")
+    identity["outcome"] = "confirmed"
+    db.execute("UPDATE pack_job SET identity=?,status='queued' WHERE org=? AND opportunity=? AND version=?",
+               (json.dumps(identity), user["org"], key, version))
+    audit(db, user["org"], user["id"], "pack_identity_confirmed", f"{key}:{version}")
+    return {"id": key, "pack": view(latest_pack(db, user["org"], key))}
+
+
+@app.post("/api/self-service/opportunities/{key}/pack/{version}/separate", status_code=202)
+def separate_pack(key: str, version: int, user: User, db: DB):
+    pack = latest_pack(db, user["org"], key)
+    if not pack or pack["version"] != version or pack["status"] != "identity_mismatch":
+        raise HTTPException(404, "No current mismatched pack found.")
+    docs = json.loads(pack["documents"]).values()
+    independent = "upload-" + uuid4().hex
+    title = Path(next(iter(docs))["filename"]).stem.replace("_", " ")
+    db.execute("INSERT INTO private_opportunity VALUES (?,?,?,?)", (independent, user["org"], title, now()))
+    result, _ = add_pack(db, user, independent, "customer-upload",
+                         ((doc["filename"], doc["digest"], doc["locations"], doc["extraction_issue"]) for doc in docs))
+    audit(db, user["org"], user["id"], "pack_assessed_separately", f"{key}:{version}:{independent}")
+    return {"id": independent, "pack": result}
 
 
 @app.post("/api/self-service/tender-packs", status_code=202)
@@ -254,7 +300,8 @@ def retry_pack(key: str, user: User, db: DB):
     pack = latest_pack(db, user["org"], key)
     if not pack:
         raise HTTPException(404, "No pack found")
-    if pack["status"] not in {"failed", "disabled"}:
+    notice, _ = visible_notice(db, user, key, company(db, user["org"]))
+    if pack["status"] not in {"failed", "disabled"} or not identity_allows(pack, notice):
         raise HTTPException(409, "Only failed or disabled analysis can be retried.")
     db.execute("UPDATE pack_job SET status='queued',attempts=0,available_at=NULL,error=NULL WHERE org=? AND opportunity=? AND version=?",
                (user["org"], key, pack["version"]))
