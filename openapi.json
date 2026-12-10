@@ -583,6 +583,267 @@
         }
       }
     },
+    "/api/v1/cases/{case_id}/analysis-runs/{run_id}/reviews": {
+      "get": {
+        "summary": "Analysis Review History",
+        "operationId": "analysis_review_history_api_v1_cases__case_id__analysis_runs__run_id__reviews_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/analysis-runs/{run_id}/findings/{index}/review": {
+      "post": {
+        "summary": "Record Finding Review",
+        "operationId": "record_finding_review_api_v1_cases__case_id__analysis_runs__run_id__findings__index__review_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindingDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/analysis-runs/{run_id}/gaps/{index}/proposal": {
+      "post": {
+        "summary": "Record Gap Proposal",
+        "operationId": "record_gap_proposal_api_v1_cases__case_id__analysis_runs__run_id__gaps__index__proposal_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GapProposal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/analysis-runs/{run_id}/gaps/{index}/verdict": {
+      "post": {
+        "summary": "Record Gap Verdict",
+        "operationId": "record_gap_verdict_api_v1_cases__case_id__analysis_runs__run_id__gaps__index__verdict_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GapVerdict"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cases/{case_id}/documents/{document_id}/disposition": {
       "put": {
         "summary": "Document Disposition",
@@ -917,6 +1178,140 @@
             "schema": {
               "type": "integer",
               "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/review-readiness": {
+      "get": {
+        "summary": "Review Readiness",
+        "operationId": "review_readiness_api_v1_cases__case_id__review_readiness_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/review-time": {
+      "post": {
+        "summary": "Record Review Time",
+        "operationId": "record_review_time_api_v1_cases__case_id__review_time_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewTime"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Review Times",
+        "operationId": "review_times_api_v1_cases__case_id__review_time_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
             }
           }
         ],
@@ -1306,13 +1701,22 @@
             "minLength": 1,
             "title": "Summary"
           },
+          "conclusion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Conclusion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/Finding"
             },
             "type": "array",
             "maxItems": 150,
-            "minItems": 1,
             "title": "Findings"
           },
           "scores": {
@@ -1335,6 +1739,41 @@
               }
             ],
             "title": "Profile Version"
+          },
+          "analysis_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Run Id"
+          },
+          "candidate_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 150,
+            "title": "Candidate Ids"
+          },
+          "eligibility_checks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EligibilityCheck"
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "object",
+            "maxProperties": 150,
+            "title": "Eligibility Checks"
           }
         },
         "additionalProperties": false,
@@ -1565,6 +2004,18 @@
             "maxLength": 4000,
             "minLength": 1,
             "title": "Excerpt"
+          },
+          "document_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Version"
           }
         },
         "additionalProperties": false,
@@ -1575,6 +2026,67 @@
           "excerpt"
         ],
         "title": "Citation"
+      },
+      "Conclusion": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "bid",
+              "dont_bid",
+              "check_first"
+            ],
+            "title": "Decision"
+          },
+          "reasons": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reasons"
+          },
+          "limitations": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Limitations"
+          },
+          "next_actions": {
+            "items": {
+              "type": "string",
+              "maxLength": 4000,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Next Actions"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          },
+          "evidence_indices": {
+            "items": {
+              "type": "integer",
+              "minimum": 0.0
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Evidence Indices"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision",
+          "reasons",
+          "limitations",
+          "next_actions",
+          "confirmed",
+          "evidence_indices"
+        ],
+        "title": "Conclusion"
       },
       "DocumentView": {
         "properties": {
@@ -1610,6 +2122,32 @@
           "issue"
         ],
         "title": "DocumentView"
+      },
+      "EligibilityCheck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified_met",
+              "verified_failed",
+              "clarification"
+            ],
+            "title": "Status"
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "evidence"
+        ],
+        "title": "EligibilityCheck"
       },
       "Finding": {
         "properties": {
@@ -1656,6 +2194,27 @@
                 "type": "null"
               }
             ]
+          },
+          "supporting_citations": {
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            },
+            "type": "array",
+            "maxItems": 7,
+            "title": "Supporting Citations"
+          },
+          "evaluation_weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation Weight"
           },
           "mandatory": {
             "type": "boolean",
@@ -1714,6 +2273,137 @@
           "explanation"
         ],
         "title": "Finding"
+      },
+      "FindingDecision": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "edit",
+              "reject",
+              "investigate"
+            ],
+            "title": "Action"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "finding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Finding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "reason"
+        ],
+        "title": "FindingDecision"
+      },
+      "GapProposal": {
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "non_critical",
+              "unclassified"
+            ],
+            "title": "Severity"
+          },
+          "classification_rationale": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Classification Rationale"
+          },
+          "investigation": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Investigation"
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Resolution"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Evidence"
+          },
+          "report_note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "severity",
+          "classification_rationale",
+          "investigation",
+          "resolution",
+          "evidence"
+        ],
+        "title": "GapProposal"
+      },
+      "GapVerdict": {
+        "properties": {
+          "proposal_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Proposal Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "verify",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "action",
+          "reason"
+        ],
+        "title": "GapVerdict"
       },
       "HTTPValidationError": {
         "properties": {
@@ -1861,6 +2551,36 @@
           "released_at"
         ],
         "title": "ReleasedReport"
+      },
+      "ReviewTime": {
+        "properties": {
+          "activity": {
+            "type": "string",
+            "enum": [
+              "triage",
+              "evidence_verification",
+              "finding_review",
+              "gap_investigation",
+              "assessment_preparation",
+              "independent_review",
+              "rework"
+            ],
+            "title": "Activity"
+          },
+          "seconds": {
+            "type": "integer",
+            "maximum": 14400.0,
+            "minimum": 1.0,
+            "title": "Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "activity",
+          "seconds"
+        ],
+        "title": "ReviewTime"
       },
       "RunRequest": {
         "properties": {

@@ -1,0 +1,14 @@
+.self-service { width: min(1080px, calc(100% - 2rem)); margin: 2rem auto; display: grid; gap: 1rem; }
+.self-service ul { margin: .25rem 0; }
+.self-service .tender-split { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(0, 1.6fr); gap: 1rem; align-items: start; }
+.self-service .decision-heading { font-size: clamp(1.6rem, 4vw, 2.15rem); }
+.self-service .text-button { text-align: left; }
+.self-service details > summary { cursor: pointer; }
+.self-service #discover + ul { max-height: 32rem; overflow: auto; }
+.self-service [aria-pressed="true"] { text-decoration: underline; }
+@media (max-width: 720px) {
+  .self-service .tender-split { grid-template-columns: 1fr; }
+}
+
+.pack-input { display: grid; gap: .35rem; }
+.pack-input input { max-width: 100%; }

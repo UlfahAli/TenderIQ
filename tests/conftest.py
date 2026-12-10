@@ -80,10 +80,18 @@ def analysis_case(new_case, upload, request_api, reference_pdf):
     return case, document
 
 
+def synthetic_conclusion(decision="check_first", indices=(0,)):
+    return {"decision": decision, "reasons": "The cited finding informs this recommendation.",
+            "limitations": "This is a synthetic tender.",
+            "next_actions": ["Check the supporting evidence."], "confirmed": True,
+            "evidence_indices": list(indices)}
+
+
 @pytest.fixture
 def assessment(analysis_case):
     _, document = analysis_case
     return {
+        "conclusion": synthetic_conclusion(),
         "summary": "Confirm the governing submission deadline with the buyer.",
         "findings": [{
             "kind": "requirement",

@@ -1,3 +1,4 @@
+from tests.conftest import synthetic_conclusion
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
@@ -103,6 +104,7 @@ def test_stale_assessment_can_be_replaced_and_requires_two_new_approvals(
     current = request_api("GET", "/profile", "customer").json()
     revised = {
         **assessment, "profile_version": current["profile_version"],
+        "conclusion": synthetic_conclusion("dont_bid", (1,)),
         "findings": [assessment["findings"][0], {
             **assessment["findings"][1],
             "explanation": "The certificate has expired.",

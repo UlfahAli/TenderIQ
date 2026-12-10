@@ -99,6 +99,24 @@ def initialize():
         ON analysis_runs (case_id, selected, pack) WHERE status IN ('queued', 'running');
         CREATE INDEX IF NOT EXISTS analysis_queue ON analysis_runs (status, created_at);
         CREATE INDEX IF NOT EXISTS analysis_case_history ON analysis_runs (case_id, created_at);
+        CREATE TABLE IF NOT EXISTS analysis_review_events (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+            item_kind TEXT NOT NULL CHECK (item_kind IN ('finding', 'gap_proposal', 'gap_verdict')),
+            item_index INTEGER NOT NULL CHECK (item_index >= 0),
+            actor TEXT NOT NULL REFERENCES users(id),
+            action TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS review_time (
+            id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id),
+            actor TEXT NOT NULL REFERENCES users(id), activity TEXT NOT NULL,
+            seconds INTEGER NOT NULL CHECK (seconds BETWEEN 1 AND 14400), recorded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS review_time_case ON review_time (case_id, id);
+        CREATE INDEX IF NOT EXISTS analysis_review_lookup
+        ON analysis_review_events (run_id, item_kind, item_index, id);
         """)
         # Serialize migration with other startup processes and all profile writes.
         with db:

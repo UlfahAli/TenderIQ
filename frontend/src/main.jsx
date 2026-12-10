@@ -1,3 +1,4 @@
+import { paidPlans } from './plans'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -151,7 +152,8 @@ function CreateCase({ close, save, error, busy }) {
     <div className="dialog-heading"><div><h2>New tender case</h2><p>Create a case, then upload the tender pack.</p></div><button className="icon-button" aria-label="Close" onClick={close}><X size={21} /></button></div>
     <form onSubmit={event => { event.preventDefault(); save(Object.fromEntries(new FormData(event.currentTarget))) }}>
       <label>Tender title<input required name="title" maxLength={200} placeholder="e.g. Digital Services Framework" /></label>
-      <label>Assessment plan<select name="tier"><option value="free">Free · Tender overview</option><option value="professional">Professional · Detailed assessment</option><option value="business">Business · Suitability and eligibility</option></select></label>
+      <label>Assessment plan<select name="tier"><option value="free">Free · Tender overview</option>{paidPlans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {plan.price}</option>)}</select></label>
+      <details><summary>What should I upload?</summary><p>Start with the invitation to tender, evaluation criteria, schedules and buyer addenda. Business cases also use your reusable confirmed company profile.</p></details>
       {error && <p className="notice error" role="alert">{error}</p>}
       <div className="button-row"><button type="button" className="button secondary" onClick={close}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create case'} <ArrowRight size={17} /></button></div>
     </form>

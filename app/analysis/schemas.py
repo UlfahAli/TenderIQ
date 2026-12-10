@@ -32,6 +32,7 @@ class EvidenceReference(ProviderModel):
 class TenderDate(ProviderModel):
     original: ShortText
     normalized: date | datetime | None = None
+    supersedes_previous: bool = False
 
 
 class DraftFinding(ProviderModel):

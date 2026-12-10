@@ -23,14 +23,24 @@ async function openDemo(page) {
   await expect(controls(page).heading('Welcome, Alex.')).toBeVisible()
 }
 
-async function switchRoleAndOpenCase(page, role) {
+async function switchRoleAndOpenCase(page, role, title = tenderTitle) {
   const { button, heading, nav } = controls(page)
   await button('Demo workspace').click()
   await button(role).click()
   await expect(page.getByRole('heading', { name: /^Welcome,/ })).toBeVisible()
   await nav('Tender cases').click()
-  await page.getByRole('button', { name: new RegExp('^' + tenderTitle) }).click()
-  await expect(heading(tenderTitle)).toBeVisible()
+  await page.getByRole('button', { name: new RegExp('^' + title) }).click()
+  await expect(heading(title)).toBeVisible()
+}
+
+async function confirmConclusion(page, firstVersion = false) {
+  if (firstVersion) {
+    await page.getByLabel('Reasons', { exact: true }).fill('The cited tender passage needs a buyer check.')
+    await page.getByLabel('Limitations', { exact: true }).fill('Synthetic tender only.')
+    await page.getByLabel('Next actions in priority order, one per line').fill('Confirm the requirement.')
+    await page.getByRole('checkbox', { name: /Conclusion evidence/ }).first().check()
+  }
+  await page.getByRole('checkbox', { name: /I reviewed the brief/ }).check()
 }
 
 test('five demo roles take a new tender from submission to a downloaded PDF', async ({ page }) => {
@@ -94,6 +104,7 @@ test('five demo roles take a new tender from submission to a downloaded PDF', as
     await page.getByLabel('Source document').selectOption({ label: 'synthetic-tender.pdf · v1' })
     await page.getByLabel('Source location').selectOption('page:1')
     await page.getByLabel('Supporting excerpt').fill(finding)
+    await confirmConclusion(page, true)
     await button('Save assessment').click()
     await status('Assessment version saved')
     await button('Approve first review').click()
@@ -126,7 +137,7 @@ test('five demo roles take a new tender from submission to a downloaded PDF', as
     const downloading = page.waitForEvent('download')
     await button('Download PDF').click()
     const download = await downloading
-    expect(download.suggestedFilename()).toBe(`bidgenuis-${caseId}-v1.pdf`)
+    expect(download.suggestedFilename()).toBe(`tenderiq-${caseId}-v1.pdf`)
     expect((await readFile(await download.path())).subarray(0, 5).toString()).toBe('%PDF-')
   })
 
@@ -202,10 +213,182 @@ test('assigned analyst requests simulated analysis and inspects its unreviewed d
   expect(run.status).toBe('queued')
   const details = page.getByRole('region', { name: 'Analysis run details' })
   await expect(details.getByRole('status')).toContainText('Partial · Attempt 1 of 3', { timeout: 15000 })
-  await expect(details.getByRole('heading', { name: 'Unreviewed draft findings' })).toBeVisible()
+  await expect(details.getByRole('heading', { name: 'Findings and analyst decisions' })).toBeVisible()
   await expect(details.getByText('Conflict · Uncertain')).toBeVisible()
-  await expect(details.getByText('The submission deadline is 12 March 2027 at 12:00 GMT.', { exact: true })).not.toHaveCount(0)
-  await expect(details.getByText('The submission deadline is 15 March 2027 at 12:00 GMT.', { exact: true })).not.toHaveCount(0)
+  await expect(details.getByText(/The submission deadline is 12 March 2027 at 12:00 GMT\./)).not.toHaveCount(0)
+  await expect(details.getByText(/The submission deadline is 15 March 2027 at 12:00 GMT\./)).not.toHaveCount(0)
   await expect(details.locator('cite').first()).toContainText('page:1 · Excerpt matched')
   expect((await page.request.get(base + '/analysis-runs/' + run.id, { headers: customer })).status()).toBe(403)
+})
+
+test('reviewed simulated findings and independently verified gaps reach the customer PDF', async ({ page }) => {
+  const title = 'Northbridge synthetic Stage 3 tender'
+  const { button, heading, caseTab, status } = controls(page)
+  const switchRole = role => switchRoleAndOpenCase(page, role, title)
+  const analysis = page.getByRole('region', { name: 'Analysis run details' })
+  const gapList = () => analysis.getByRole('listitem').filter({
+    has: page.getByText(/^(Unclassified|Critical) · (Confirm which conflicting statement governs|Find Appendix B)$/),
+  })
+  const report = page.getByRole('button', { name: 'Download PDF', exact: true })
+  const excerpt = 'The submission deadline is 12 March 2027 at 12:00 GMT.'
+  let caseId
+
+  async function propose(gap) {
+    await gap.getByText('Investigate gap', { exact: true }).click()
+    await gap.getByLabel('Proposed severity').selectOption('critical')
+    await gap.getByRole('textbox', { name: 'Classification rationale', exact: true }).fill('Material to the timetable and compliance checks.')
+    await gap.getByRole('textbox', { name: 'Investigation', exact: true }).fill('Checked both passages in the synthetic tender.')
+    await gap.getByRole('textbox', { name: 'Proposed resolution', exact: true }).fill('The uncertainty is documented for staff verification.')
+    await gap.getByRole('textbox', { name: 'Customer-facing uncertainty note (optional)', exact: true }).fill('Confirm the governing deadline with the buyer.')
+    if (await gap.getByRole('textbox', { name: 'Evidence excerpt 1', exact: true }).inputValue() !== excerpt) {
+      const picker = gap.getByLabel('Reuse validated evidence')
+      const label = await picker.locator('option').filter({ hasText: excerpt }).first().textContent()
+      await picker.selectOption({ label: label.trim() })
+    }
+    await expect(gap.getByRole('textbox', { name: 'Evidence excerpt 1', exact: true })).toHaveValue(excerpt)
+    await gap.getByRole('button', { name: 'Propose resolution' }).click()
+    await expect(gap.getByText('Awaiting independent verification', { exact: true })).toBeVisible()
+  }
+
+  async function verify(gap) {
+    await gap.getByLabel('Reviewer reason').fill('Independently checked the evidence and the stated uncertainty.')
+    await gap.getByRole('button', { name: 'Save independent decision' }).click()
+    await expect(gap.getByText('Independently verified', { exact: true })).toBeVisible()
+  }
+
+  await test.step('Customer uploads the synthetic tender and staff are assigned', async () => {
+    await openDemo(page)
+    await button('New tender case').click()
+    await page.getByLabel('Tender title').fill(title)
+    await page.getByLabel('Assessment plan').selectOption('professional')
+    const created = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/cases' && response.request().method() === 'POST')
+    await button('Create case').click()
+    const response = await created
+    expect(response.status()).toBe(201)
+    caseId = (await response.json()).id
+    await expect(heading(title)).toBeVisible()
+    await page.getByLabel('Tender files').setInputFiles({
+      name: 'stage-3-tender.pdf', mimeType: 'application/pdf', buffer: execFileSync('python', [referenceScript]),
+    })
+    await button('Upload 1 file').click()
+    await expect(page.getByText('stage-3-tender.pdf', { exact: true })).toBeVisible()
+    await button('Submit tender').click()
+    await status('Tender submitted')
+    await switchRole('Administrator')
+    await button('Assignment & audit').click()
+    for (const [role, value] of [['Relationship manager', 'demo-manager'], ['Analyst', 'demo-analyst'],
+      ['Approver', 'demo-approver']]) {
+      await page.getByRole('combobox', { name: role, exact: true }).selectOption(value)
+    }
+    await button('Save assignment').click()
+    await status('Assignment saved')
+  })
+
+  await test.step('Analyst corrects the conflicting dates and proposes evidenced gap resolutions', async () => {
+    await switchRole('Analyst')
+    await caseTab('Analysis runs').click()
+    await page.getByRole('checkbox', { name: 'stage-3-tender.pdf · v1' }).check()
+    await button('Request analysis').click()
+    await expect(analysis.getByRole('status')).toContainText('Partial', { timeout: 15000 })
+    await page.getByLabel('Filter findings').selectOption('deadlines')
+    const conflict = analysis.getByRole('listitem').filter({ hasText: 'Conflict · Uncertain' })
+    await conflict.getByText('Review suggestion', { exact: true }).click()
+    await conflict.getByLabel('Finding decision').selectOption('edit')
+    await conflict.getByLabel('Corrected finding').fill('The two published submission deadlines conflict.')
+    await conflict.getByLabel('Report explanation').fill('Both dates remain open until the buyer confirms which governs.')
+    await conflict.getByLabel('Internal review reason').fill('Keep the original conflicting citations.')
+    await conflict.getByRole('button', { name: 'Save finding decision' }).click()
+    await expect(conflict.getByText('Analyst decision: Edit · Keep the original conflicting citations.')).toBeVisible()
+    await expect(gapList()).toHaveCount(2)
+    await propose(gapList().nth(0))
+    await propose(gapList().nth(1))
+
+    await switchRole('Relationship manager')
+    await button('Request information').click()
+    await status('Case is awaiting information. Send your request in Messages.')
+    await switchRole('Analyst')
+    await caseTab('Analysis runs').click()
+    await analysis.getByRole('listitem').filter({ hasText: 'Conflict · Uncertain' })
+      .getByRole('checkbox', { name: 'Include in assessment' }).check()
+    await expect(button('Use reviewed findings in assessment')).toBeDisabled()
+    await expect(page.getByText(/customer must respond to the information request/)).toBeVisible()
+    await switchRole('Customer')
+    await expect(caseTab('Analysis runs')).toHaveCount(0)
+    await button('Submit tender').click()
+    await status('Tender submitted')
+    await switchRole('Analyst')
+    await caseTab('Analysis runs').click()
+    await analysis.getByRole('listitem').filter({ hasText: 'Conflict · Uncertain' })
+      .getByRole('checkbox', { name: 'Include in assessment' }).check()
+    await button('Use reviewed findings in assessment').click()
+    await button('Draft executive brief').click()
+    await expect(page.getByLabel('Executive summary')).toHaveValue(/submission deadlines conflict/)
+    await page.getByLabel('Executive summary').fill('Human-reviewed synthetic assessment')
+    await confirmConclusion(page, true)
+    await button('Save assessment').click()
+    await status('Assessment version saved')
+    await button('Approve first review').click()
+    await expect(page.getByRole('alert')).toContainText('independently verified')
+  })
+
+  await test.step('Approver verifies the gap resolutions and two people approve a fresh assessment version', async () => {
+    await switchRole('Approver')
+    await caseTab('Analysis runs').click()
+    await verify(gapList().nth(0))
+    await verify(gapList().nth(1))
+    await switchRole('Analyst')
+    await button('Assessment').click()
+    await button('Edit assessment').click()
+    await confirmConclusion(page)
+    await button('Save assessment').click()
+    await status('Assessment version saved')
+    await button('Approve first review').click()
+    await status('Sent for independent review')
+    await switchRole('Approver')
+    await button('Assessment').click()
+    await button('Approve assessment').click()
+    await status('Independent approval recorded')
+  })
+
+  await test.step('Reopening a critical gap blocks release, even after both approvals', async () => {
+    await switchRole('Analyst')
+    await caseTab('Analysis runs').click()
+    await propose(gapList().nth(0))
+    await switchRole('Relationship manager')
+    await expect(page.getByText(/Assessment v2 · Release pending/)).toBeVisible()
+    await button('Release report').click()
+    await expect(page.getByRole('alert')).toContainText('fresh approvals')
+    await caseTab('Reports').click()
+    await expect(report).toHaveCount(0)
+  })
+
+  await test.step('Reverification and fresh approvals allow the customer download', async () => {
+    await switchRole('Approver')
+    await caseTab('Analysis runs').click()
+    await verify(gapList().nth(0))
+    await switchRole('Analyst')
+    await button('Assessment').click()
+    await button('Edit assessment').click()
+    await confirmConclusion(page)
+    await button('Save assessment').click()
+    await status('Assessment version saved')
+    await button('Approve first review').click()
+    await status('Sent for independent review')
+    await switchRole('Approver')
+    await button('Assessment').click()
+    await button('Approve assessment').click()
+    await status('Independent approval recorded')
+    await switchRole('Relationship manager')
+    await button('Release report').click()
+    await status('Report released')
+    await switchRole('Customer')
+    await expect(caseTab('Analysis runs')).toHaveCount(0)
+    await caseTab('Reports').click()
+    const downloadPromise = page.waitForEvent('download')
+    await report.click()
+    const download = await downloadPromise
+    expect(download.suggestedFilename()).toBe(`tenderiq-${caseId}-v3.pdf`)
+    expect((await readFile(await download.path())).subarray(0, 5).toString()).toBe('%PDF-')
+  })
 })

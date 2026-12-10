@@ -49,6 +49,7 @@ class Citation(Input):
     document_id: Short
     location: Short
     excerpt: Note
+    document_version: Annotated[int, Field(strict=True, ge=1)] | None = None
 
 
 class Finding(Input):
@@ -57,6 +58,8 @@ class Finding(Input):
     statement: Note
     explanation: Note
     citation: Citation | None = None
+    supporting_citations: list[Citation] = Field(default_factory=list, max_length=7)
+    evaluation_weight: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)] | None = None
     mandatory: bool = False
     critical: bool = False
     resolution: Note | None = None
@@ -72,11 +75,35 @@ class ScoreInput(Input):
     finding_indices: list[Annotated[int, Field(strict=True, ge=0)]] = Field(default_factory=list, max_length=30)
 
 
+class Conclusion(Input):
+    decision: Literal["bid", "dont_bid", "check_first"]
+    reasons: Note
+    limitations: Note
+    next_actions: list[Note] = Field(min_length=1, max_length=8)
+    confirmed: Annotated[bool, Field(strict=True)]
+    evidence_indices: list[Annotated[int, Field(strict=True, ge=0)]] = Field(min_length=1, max_length=20)
+
+
+class ReviewTime(Input):
+    activity: Literal["triage", "evidence_verification", "finding_review", "gap_investigation",
+                      "assessment_preparation", "independent_review", "rework"]
+    seconds: Annotated[int, Field(strict=True, ge=1, le=14400)]
+
+
+class EligibilityCheck(Input):
+    status: Literal["verified_met", "verified_failed", "clarification"]
+    evidence: Note
+
+
 class Assessment(Input):
     summary: Note
-    findings: list[Finding] = Field(min_length=1, max_length=150)
+    conclusion: Conclusion | None = None
+    findings: list[Finding] = Field(max_length=150)
     scores: list[ScoreInput] = Field(default_factory=list, max_length=5)
     profile_version: Short | None = None
+    analysis_run_id: Short | None = None
+    candidate_ids: list[Short] = Field(default_factory=list, max_length=150)
+    eligibility_checks: dict[Short, EligibilityCheck] = Field(default_factory=dict, max_length=150)
 
 
 class CaseView(BaseModel):
