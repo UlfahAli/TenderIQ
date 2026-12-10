@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, ClipboardCheck, Compass, FileSearch, MessageSquare, ShieldCheck, Users } from "lucide-react";
 import { api, getDemoConfig } from "./api";
 import "./landing.css";
+import { paidPlans } from "./plans";
 
 const services = [
   { icon: FileSearch, title: "Submit", text: "Upload your tender pack and choose the level of assessment that suits your case." },
@@ -81,6 +82,23 @@ export default function Home() {
           </div>
         </section>
 
+        <section id="pricing" className="mx-auto max-w-6xl px-6 py-12">
+          <h2 className="text-center text-3xl font-semibold tracking-tight">Choose your assessment</h2>
+          <div className="mt-8 grid gap-6 md:grid-cols-2">{paidPlans.map(plan =>
+            <article className="rounded-lg border bg-card p-6" key={plan.id}>
+              <h3>{plan.name} · {plan.price}</h3><p className="mt-2">{plan.description}</p>
+            </article>
+          )}</div>
+          <p className="mt-6">Proposed prices per assessment. Upload the invitation to tender, evaluation criteria, relevant schedules and any buyer addenda. We’ll message you if anything is missing and let you know when the reviewed PDF is ready.</p>
+          <details className="mt-6 rounded-lg border p-6"><summary>View a synthetic sample report</summary>
+            <article className="mt-4">
+              <h3>Professional sample · Westmere Council digital services</h3>
+              <p><strong>Check this first.</strong> Resolve the submission deadline before allocating bid resources.</p>
+              <p>The invitation gives both 12 and 15 March 2027 at noon (synthetic ITT, page 1). It also refers to a missing pricing appendix. Supplier eligibility has not been verified.</p>
+              <ol><li>1. Ask the buyer which deadline applies.</li><li>2. Obtain Appendix B and confirm the pricing volumes.</li><li>3. Check that your Cyber Essentials Plus certificate will be current on submission.</li></ol>
+            </article>
+          </details>
+        </section>
         <section id="how" className="bg-muted/50">
           <div className="mx-auto max-w-6xl px-6 py-20">
             <h2 className="text-center text-3xl font-semibold tracking-tight">How it works</h2>

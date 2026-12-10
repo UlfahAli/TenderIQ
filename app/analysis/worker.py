@@ -10,7 +10,6 @@ import signal
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, time
-from typing import Literal
 
 from app.store import connect, initialize
 
@@ -18,9 +17,7 @@ from .evidence import analyse
 from .provider import InvalidProviderResponse
 from .runs import claim_run, finish_run, setting
 from .simulation import SyntheticFixtureMismatch, scripted_provider
-from .sources import ExtractedDocument, prepare_sources
-
-GapSeverity = Literal["critical", "non_critical", "unclassified"]
+from .sources import ExtractedDocument, GapSeverity, prepare_sources
 
 
 class TransientProviderError(Exception):

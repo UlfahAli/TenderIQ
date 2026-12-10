@@ -5,6 +5,8 @@ import {
 } from 'lucide-react'
 import { downloadBlob, formatDate, readableState, roles, titleCase } from './api'
 import { AnalysisRuns } from './analysis'
+import { awaitingCustomer, canRevise, canSaveAssessment, CriteriaOverview, decisions, ReviewTimer } from './assessment-tools'
+import { EvidenceFields } from './review-evidence'
 
 const profileFields = {
   capabilities: 'Capabilities', experience: 'Relevant experience', certifications: 'Certifications',
@@ -105,7 +107,7 @@ function Documents({ documents, caseItem, user, busy, run, base, source, setSour
 }
 
 const blankFinding = () => ({
-  kind: 'overview', classification: 'fact', statement: '', explanation: '', citation: null,
+  kind: 'overview', evaluation_weight: null, classification: 'fact', statement: '', explanation: '', citation: null, supporting_citations: [],
   mandatory: false, critical: false, resolution: '', eligibility: 'unknown', eligibility_rationale: '',
 })
 
@@ -116,7 +118,7 @@ function FindingEditor({ finding, index, update, remove, documents, sources, bus
     <legend>Finding {index + 1}</legend>
     <div className="section-heading"><strong>Finding details</strong><button type="button" className="icon-button" disabled={!remove} aria-label={`Remove finding ${index + 1}`} onClick={remove}><Trash2 size={17} /></button></div>
     <div className="form-grid">
-      <label>Type<select value={finding.kind} onChange={event => update({ kind: event.target.value, mandatory: false, eligibility: 'unknown' })}>
+      <label>Type<select value={finding.kind} onChange={event => update({ kind: event.target.value, evaluation_weight: null, mandatory: false, eligibility: 'unknown' })}>
         {['overview', 'deadline', 'requirement', 'evaluation', 'risk', 'clarification'].map(value => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label>
       <label>Classification<select value={finding.classification} onChange={event => update({ classification: event.target.value })}>
         {['fact', 'interpretation', 'assumption', 'missing_evidence'].map(value => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label>
@@ -135,7 +137,12 @@ function FindingEditor({ finding, index, update, remove, documents, sources, bus
       <button type="button" className="text-button" disabled={(sources[citation.document_id]?.locations[citation.location]?.length || 0) > 4000}
         onClick={() => update({ citation: { ...citation, excerpt: sources[citation.document_id].locations[citation.location] } })}>Use source text</button></div>}
     {citation.document_id && <label>Supporting excerpt<textarea required maxLength={4000} value={citation.excerpt} onChange={event => update({ citation: { ...citation, excerpt: event.target.value } })} /></label>}
+    {citation.document_id && <EvidenceFields legend="Additional citations" minimum={0} maximum={7}
+      references={finding.supporting_citations || []} onChange={items => update({ supporting_citations: items })}
+      {...{ documents, sources }} />}
     <div className="check-row">
+      {finding.kind === 'evaluation' && <label>Evaluation weight (%)<input type="number" min="0" max="100" step="any"
+        value={finding.evaluation_weight ?? ''} onChange={event => update({ evaluation_weight: event.target.value === '' ? null : Number(event.target.value) })} /></label>}
       {finding.kind === 'requirement' && <label><input type="checkbox" checked={finding.mandatory} onChange={event => update({ mandatory: event.target.checked, eligibility: 'unknown' })} /> Mandatory requirement</label>}
       <label><input type="checkbox" checked={finding.critical} onChange={event => update({ critical: event.target.checked })} /> Critical finding</label>
     </div>
@@ -169,20 +176,42 @@ function ScoreEditor({ scores, setScores, findings }) {
   </div>
 }
 
-function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy, close }) {
+function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy, close, pendingImport }) {
+  const imported = pendingImport?.items.map(item => ({ id: item.candidate_id, ...item.review.finding }))
+    || existing?.findings.filter(item => item.analysis_origin) || []
+  const runId = pendingImport?.runId || existing?.analysis?.run_id
+  const candidateIds = imported.map(item => item.analysis_origin?.candidate_id || item.id)
   const [summary, setSummary] = useState(existing?.summary || '')
-  const [findings, setFindings] = useState(existing?.findings.map(item => ({
+  const [supplierChecks, setSupplierChecks] = useState(() => Object.fromEntries(
+    existing?.profile_outdated || pendingImport ? [] : imported.filter(item => item.eligibility && item.eligibility !== 'unknown')
+      .map(item => [item.analysis_origin?.candidate_id || item.id, { status: item.eligibility, evidence: item.eligibility_rationale }])
+  ))
+  const [conclusion, setConclusion] = useState(() => ({
+    decision: existing?.conclusion?.decision || 'check_first',
+    reasons: existing?.conclusion?.reasons || '',
+    limitations: existing?.conclusion?.limitations || '',
+    next_actions: existing?.conclusion?.next_actions.join('\n') || '',
+    evidence_indices: pendingImport ? [] : (existing?.conclusion?.finding_ids || [])
+      .map(id => existing.findings.findIndex(finding => finding.id === id)).filter(index => index >= 0),
+    confirmed: false,
+  }))
+  function updateConclusion(patch) {
+    setConclusion(current => ({ ...current, confirmed: false, ...patch }))
+  }
+  const [findings, setFindings] = useState(existing?.findings.filter(item => !item.analysis_origin).map(item => ({
     ...blankFinding(),
     ...Object.fromEntries(Object.keys(blankFinding()).map(key => [key, item[key] ?? blankFinding()[key]])),
-    citation: item.citation && { document_id: item.citation.document_id, location: item.citation.location, excerpt: item.citation.excerpt },
+    citation: item.citation && { document_id: item.citation.document_id, location: item.citation.location,
+      excerpt: item.citation.excerpt, document_version: item.citation.document_version },
+    supporting_citations: (item.supporting_citations || []).map(({ filename, ...reference }) => reference),
     ...(existing.profile_outdated ? { eligibility: 'unknown', eligibility_rationale: '' } : {}),
-  })) || [blankFinding()])
-  const [scores, setScores] = useState(existing?.scores.map(item => ({
+  })) || (imported.length ? [] : [blankFinding()]))
+  const [scores, setScores] = useState((!pendingImport && existing?.scores.map(item => ({
     category: item.category, weight: item.weight,
     score: existing.profile_outdated ? '' : (item.score ?? ''),
     rationale: existing.profile_outdated ? '' : item.rationale,
     finding_indices: item.finding_ids.map(id => existing.findings.findIndex(finding => finding.id === id)).filter(index => index >= 0),
-  })) || [])
+  }))) || [])
   const [sources, setSources] = useState({})
   const [profile, setProfile] = useState(undefined)
   const isBusiness = caseItem.tier === 'business'
@@ -196,16 +225,23 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
     })
   }, [])
   function removeFinding(index) {
+    updateConclusion({ evidence_indices: conclusion.evidence_indices.filter(at => at !== index)
+      .map(at => at > index ? at - 1 : at) })
     setFindings(findings.filter((_, at) => at !== index))
     setScores(scores.map(score => ({ ...score, finding_indices: score.finding_indices.filter(at => at !== index)
       .map(at => at > index ? at - 1 : at) })))
   }
   function save(event) {
     event.preventDefault()
+    if (!canSaveAssessment(caseItem.state, Boolean(runId), canRevise(existing))) return
     run(async () => {
+      const { next_actions, ...decision } = conclusion
       await call(base + '/assessments', { method: 'POST', body: {
         summary,
-        ...(isBusiness ? { profile_version: profile?.profile_version ?? null } : {}),
+        conclusion: { ...decision, next_actions: next_actions.split('\n').map(value => value.trim()).filter(Boolean) },
+        ...(runId ? { analysis_run_id: runId, candidate_ids: candidateIds } : {}),
+        ...(isBusiness ? { profile_version: profile?.profile_version ?? null,
+          eligibility_checks: Object.fromEntries(Object.entries(supplierChecks).filter(([, check]) => check.status)) } : {}),
         findings: findings.map(item => ({
           ...item, resolution: item.critical ? item.resolution || null : null,
           eligibility_rationale: item.eligibility === 'unknown' ? null : item.eligibility_rationale || null,
@@ -221,35 +257,92 @@ function AssessmentEditor({ existing, caseItem, documents, call, base, run, busy
     {caseItem.tier === 'business' && (profile ? <details className="source-location"><summary>Confirmed company profile · {formatDate(profile.confirmed_at)}</summary>
       <dl className="facts">{Object.entries(profile.profile).map(([key, value]) => <div key={key}><dt>{profileFields[key]}</dt><dd>{value}</dd></div>)}</dl>
     </details> : <p className="notice">Eligibility conclusions and strategic scores require a confirmed company profile.</p>)}
-    <form onSubmit={save}>
+    <form onSubmit={save} onChange={event => {
+      if (event.target.name !== 'confirm-conclusion') updateConclusion({})
+    }}>
+      {imported.length > 0 && <button type="button" className="button secondary" onClick={() => {
+        const notes = pendingImport?.notes || existing?.analysis_notes?.map(note => note.note) || []
+        const brief = [...imported.map(item => item.statement), ...notes].join('\n').slice(0, 4000)
+        setSummary(brief)
+        updateConclusion({})
+      }}>Draft executive brief</button>}
       <label>Executive summary<textarea rows={4} maxLength={4000} required value={summary} onChange={event => setSummary(event.target.value)} /></label>
       {findings.map((finding, index) => <FindingEditor key={index} finding={finding} index={index} documents={documents} sources={sources}
-        business={caseItem.tier === 'business'} remove={findings.length > 1 ? () => removeFinding(index) : undefined}
+        business={caseItem.tier === 'business'} remove={findings.length > 1 || imported.length ? () => removeFinding(index) : undefined}
         update={patch => setFindings(findings.map((item, at) => at === index ? { ...item, ...patch } : item))} />)}
-      <button type="button" className="button secondary" disabled={findings.length >= 150} onClick={() => setFindings([...findings, blankFinding()])}><Plus size={17} /> Add finding</button>
-      {caseItem.tier === 'business' && <ScoreEditor scores={scores} setScores={setScores} findings={findings} />}
-      <button className="button primary" disabled={busy || (isBusiness && profile === undefined)}>Save assessment <ArrowRight size={16} /></button>
+      <button type="button" className="button secondary" disabled={findings.length + imported.length >= 150} onClick={() => {
+        updateConclusion({ evidence_indices: conclusion.evidence_indices.map(index => index >= findings.length ? index + 1 : index) })
+        setFindings([...findings, blankFinding()])
+      }}><Plus size={17} /> Add finding</button>
+      {imported.length > 0 && <section className="detail-stack">
+        <h3>Reviewed analysis findings</h3>
+        <ul className="findings-list">{imported.map((item, index) => {
+          const id = candidateIds[index]
+          const check = supplierChecks[id]
+          return <li key={id}>{item.statement}
+            {isBusiness && profile && item.mandatory && <div className="form-grid">
+              <label>Supplier eligibility<select value={check?.status || ''} onChange={event => setSupplierChecks({
+                ...supplierChecks, [id]: { status: event.target.value, evidence: check?.evidence || '' },
+              })}>
+                <option value="">Compliance not established</option><option value="verified_met">Verified met</option>
+                <option value="verified_failed">Verified failed</option><option value="clarification">Clarification required</option>
+              </select></label>
+              {check?.status && <label>Company evidence or clarification needed<textarea required maxLength={4000}
+                value={check.evidence} onChange={event => setSupplierChecks({
+                  ...supplierChecks, [id]: { ...check, evidence: event.target.value },
+                })} /></label>}
+            </div>}
+          </li>
+        })}</ul>
+      </section>}
+      {caseItem.tier === 'business' && <ScoreEditor scores={scores} setScores={setScores} findings={[...findings, ...imported]} />}
+      <CriteriaOverview criteria={[...findings, ...imported].filter(item => item.kind === 'evaluation')} />
+      <fieldset className="finding"><legend>Report conclusion</legend>
+        {!isBusiness && <p>Describe the tender and its next steps. Supplier eligibility is assessed separately for Business.</p>}
+        <label>Recommendation<select value={conclusion.decision} onChange={event => updateConclusion({ decision: event.target.value })}>
+          {Object.entries(decisions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
+        <label>Reasons<textarea required maxLength={4000} value={conclusion.reasons} onChange={event => updateConclusion({ reasons: event.target.value })} /></label>
+        <label>Limitations<textarea required maxLength={4000} value={conclusion.limitations} onChange={event => updateConclusion({ limitations: event.target.value })} /></label>
+        <label>Next actions in priority order, one per line<textarea required value={conclusion.next_actions}
+          onChange={event => updateConclusion({ next_actions: event.target.value })} /></label>
+        <p>Select the source-backed findings that support the conclusion.</p>
+        {[...findings, ...imported].map((item, index) => item.citation?.excerpt && <label key={index}>
+          <input type="checkbox" checked={conclusion.evidence_indices.includes(index)} onChange={event =>
+            updateConclusion({ evidence_indices: event.target.checked ? [...conclusion.evidence_indices, index]
+              : conclusion.evidence_indices.filter(value => value !== index) })} /> Conclusion evidence · Finding {index + 1} · {item.statement}
+        </label>)}
+        <label><input name="confirm-conclusion" type="checkbox" required checked={conclusion.confirmed}
+          onChange={event => setConclusion({ ...conclusion, confirmed: event.target.checked })} /> I reviewed the brief, recommendation and supporting evidence for this version</label>
+      </fieldset>
+      <button className="button primary" disabled={busy || !conclusion.evidence_indices.length || (isBusiness && profile === undefined)}>Save assessment <ArrowRight size={16} /></button>
     </form>
   </section>
 }
 
-function Review({ assessment, caseItem, user, documents, call, base, run, busy }) {
-  const [editing, setEditing] = useState(false)
+function Review({ assessment, caseItem, user, documents, call, base, run, busy, pendingImport, clearImport }) {
+  const [editing, setEditing] = useState(Boolean(pendingImport))
   const [returning, setReturning] = useState(false)
-  const canEdit = user.role === 'analyst' && (
-    ['analysing', 'first_review', 'returned_for_correction'].includes(caseItem.state)
-    || (assessment?.profile_outdated && ['second_review', 'approved'].includes(caseItem.state))
-  )
+  const canEdit = user.role === 'analyst' &&
+    canSaveAssessment(caseItem.state, Boolean(assessment?.analysis || pendingImport), canRevise(assessment))
   const canFirst = user.role === 'analyst' && caseItem.state === 'first_review'
   const canSecond = user.role === 'approver' && caseItem.state === 'second_review'
   const route = base + '/assessments/' + caseItem.version
-  if (editing) return <AssessmentEditor existing={assessment} caseItem={caseItem} documents={documents} call={call} base={base} run={run} busy={busy} close={() => setEditing(false)} />
+  if (editing && canEdit) return <AssessmentEditor existing={assessment} caseItem={caseItem} documents={documents} call={call} base={base} run={run} busy={busy} pendingImport={pendingImport} close={() => { clearImport(); setEditing(false) }} />
   return <section className="panel form-panel">
     <div className="section-heading"><div><h2>Assessment {assessment && <span className="tag">Version {assessment.version}</span>}</h2></div>
       {canEdit && <button className="button secondary" onClick={() => setEditing(true)}>{assessment ? 'Edit assessment' : 'Create assessment'}</button>}</div>
     {!assessment ? <p className="inline-empty">An assessment will appear here when the analyst saves it.</p> : <>
       {assessment.profile_outdated && <p className="notice">Review the current company profile and save a new assessment before approval or release.</p>}
+      {assessment.analysis_outdated && <p className="notice">Analysis or review decisions changed. Save a new assessment and obtain fresh approvals.</p>}
+      {assessment.analysis && <p>Analysis-assisted assessment · {assessment.analysis.gaps.filter(gap => gap.required && !gap.resolved).length} required gap resolutions missing from this version.</p>}
+      {!assessment.conclusion?.confirmed && <p className="notice">The analyst must confirm a conclusion in a new version.</p>}
       {assessment.return_reason && <p className="notice">Returned for correction · {assessment.return_reason}</p>}
+      {assessment.conclusion && <section className="detail-stack"><h3>{decisions[assessment.conclusion.decision]}</h3>
+        <p>{assessment.conclusion.reasons}</p><p>Limitations · {assessment.conclusion.limitations}</p>
+        <ol>{assessment.conclusion.next_actions.map((action, index) => <li key={index}>{action}</li>)}</ol>
+      </section>}
+      <CriteriaOverview criteria={assessment.findings.filter(item => item.kind === 'evaluation')} />
       <p className="assessment-summary">{assessment.summary}</p>
       {caseItem.tier === 'business' && <dl className="facts"><div><dt>Eligibility</dt><dd>{titleCase(assessment.eligibility)}</dd></div>
         <div><dt>Strategic suitability</dt><dd>{assessment.strategic_score === null ? 'Incomplete' : assessment.strategic_score + '/100'}</dd></div></dl>}
@@ -258,6 +351,9 @@ function Review({ assessment, caseItem, user, documents, call, base, run, busy }
           {finding.mandatory && <span className="tag">Mandatory</span>}{finding.critical && <span className="tag">Critical</span>}</div>
         <strong>{finding.statement}</strong><p>{finding.explanation}</p>
         {finding.citation && <blockquote>{finding.citation.excerpt}<cite>{finding.citation.filename} · v{finding.citation.document_version} · {finding.citation.location}</cite></blockquote>}
+        {finding.supporting_citations?.map((citation, index) => <blockquote key={index}>
+          {citation.excerpt}<cite>{citation.filename} · v{citation.document_version} · {citation.location}</cite>
+        </blockquote>)}
         {finding.resolution && <p><strong>Resolution</strong> {finding.resolution}</p>}
         {finding.mandatory && caseItem.tier === 'business' && <p><strong>Eligibility</strong> {titleCase(finding.eligibility)} {finding.eligibility_rationale}</p>}
       </li>)}</ul>
@@ -316,6 +412,7 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [message, setMessage] = useState('')
+  const [pendingImport, setPendingImport] = useState(null)
   const canMessage = ['customer', 'relationship_manager'].includes(user.role)
   const canReview = isStaffReviewer(user.role)
 
@@ -323,12 +420,13 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
     const [caseItem, documents, reports] = await Promise.all([
       call(base), call(base + '/documents'), call(base + '/reports'),
     ])
-    const [messages, assessment, audit] = await Promise.all([
+    const [messages, assessment, audit, readiness] = await Promise.all([
       canMessage ? call(base + '/messages') : [],
       canReview && caseItem.version ? call(base + '/assessments/' + caseItem.version) : null,
       user.role === 'administrator' ? call(base + '/audit') : [],
+      (canReview || user.role === 'relationship_manager') ? call(base + '/review-readiness') : null,
     ])
-    setData({ caseItem, documents, reports, messages, assessment, audit })
+    setData({ caseItem, documents, reports, messages, assessment, audit, readiness })
   }
 
   useEffect(() => { load().catch(error => setError(error.message)) }, [id])
@@ -345,8 +443,23 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
 
   if (!data) return <><button className="text-button back" onClick={back}><ArrowLeft size={17} /> Tender cases</button>
     {error ? <ErrorNotice message={error} /> : <p role="status">Loading tender…</p>}</>
-  const { caseItem, documents, reports, messages, assessment, audit } = data
+  const { caseItem, documents, reports, messages, assessment, audit, readiness } = data
   const actions = []
+  const nextAction = {
+    draft: 'Customer · Upload the tender pack and submit.',
+    awaiting_information: 'Customer · Reply in Messages and submit the tender again.',
+    submitted: 'Analyst · Review the tender pack and prepare an assessment.',
+    analysing: 'Analyst · Review the evidence and prepare the assessment.',
+    first_review: 'Analyst · Check and approve the current assessment.',
+    second_review: 'Independent approver · Verify and approve or return the assessment.',
+    returned_for_correction: 'Analyst · Address the reviewer’s notes and save a new version.',
+    approved: 'Relationship manager · Release the approved report.',
+    released: 'Customer · Download your report from Reports.',
+    in_progress: 'Your assessment is in progress. Check Messages for any requests.',
+    analysis_failed: 'Analyst · Retry analysis or review the documents manually.',
+  }
+  const blocked = readiness?.reason && ['first_review', 'second_review', 'approved'].includes(caseItem.state)
+  const canImport = canSaveAssessment(caseItem.state, true, canRevise(assessment))
   const action = (name, label, success) => [label, () => run(() => call(base + '/actions/' + name, { method: 'POST' }), success)]
   if (user.role === 'customer' && documents.length && ['draft', 'awaiting_information'].includes(caseItem.state)) actions.push(action('submit', 'Submit tender', 'Tender submitted'))
   if (user.role === 'analyst' && ['submitted', 'analysis_failed'].includes(caseItem.state)) actions.push(action('start-analysis', caseItem.state === 'analysis_failed' ? 'Retry analysis' : 'Start analysis', 'Analysis started'))
@@ -363,16 +476,27 @@ export function CaseDetail({ id, initialTab, user, call, back, refresh }) {
     <div className="page-heading detail-heading"><div><h1>{caseItem.title}</h1><div className="case-meta"><span className="tag">{titleCase(caseItem.tier)}</span>
       <span className="tag state-tag">{readableState(caseItem.state)}</span><span><CalendarDays size={16} /> {formatDate(caseItem.due_date)}</span></div></div>
       <div className="button-row">{actions.map(([label, perform]) => <button key={label} className={`button ${label === 'Mark analysis failed' ? 'secondary' : 'primary'}`} onClick={perform} disabled={busy}>{label}</button>)}</div></div>
+    {(blocked || nextAction[caseItem.state]) && <p className={blocked ? 'notice error' : 'notice'}>
+      {blocked ? readiness.reason : nextAction[caseItem.state]}</p>}
+    {readiness?.version && <p className="case-meta">Assessment v{readiness.version} · {caseItem.state === 'released'
+      ? 'Released' : readiness.release_ready ? 'Ready for release' : 'Release pending'}
+      {readiness.review_current && readiness.first_approved && ' · First review approved'}
+      {readiness.review_current && readiness.second_approved && ' · Independent review approved'}</p>}
+    {canReview && !['released', 'archived'].includes(caseItem.state) && <ReviewTimer {...{ base, call }} role={user.role} />}
     <div className="tabs" aria-label="Tender sections">{tabs.map(([key, label]) => <button key={key} className={key === tab ? 'active' : ''} aria-pressed={key === tab} onClick={() => { setTab(key); setNotice('') }}>{label}</button>)}</div>
     <ErrorNotice message={error} />{notice && <p className="notice success" role="status">{notice}</p>}
     {tab === 'documents' && <Documents {...{ documents, caseItem, user, busy, run, base, source, setSource, call }} />}
-    {tab === 'assessment' && canReview && <Review {...{ assessment, caseItem, user, documents, call, base, run, busy }} />}
-    {tab === 'draft-analysis' && canReview && <AnalysisRuns {...{ base, call, caseItem, documents, user }} />}
+    {tab === 'assessment' && canReview && <Review {...{ assessment, caseItem, user, documents, call, base, run, busy, pendingImport }}
+      clearImport={() => setPendingImport(null)} />}
+    {tab === 'draft-analysis' && canReview && <AnalysisRuns {...{ base, call, caseItem, documents, user }}
+      canImport={canImport} importBlocked={caseItem.state === 'awaiting_information' ? awaitingCustomer
+        : 'Check the case status and current assessment before importing findings.'}
+      onImport={selection => { if (canImport) { setPendingImport(selection); setTab('assessment') } }} />}
     {tab === 'reports' && <section className="panel form-panel"><h2>Released reports</h2>
       {reports.length ? <ul className="document-list">{reports.map(report => <li key={report.version}><span className="file-icon"><FileText size={19} /></span><div><strong>Assessment report · v{report.version}</strong><small>Released {formatDate(report.released_at)}</small></div>
         <button className="button secondary" disabled={busy} onClick={() => run(async () => {
           const blob = await call(base + '/reports/' + report.version + '/pdf', { download: true })
-          downloadBlob(blob, `bidgenuis-${id}-v${report.version}.pdf`)
+          downloadBlob(blob, `tenderiq-${id}-v${report.version}.pdf`)
         })}><ArrowDownToLine size={17} /> Download PDF</button></li>)}</ul> : <p className="inline-empty">A report will appear once it has been approved and released.</p>}</section>}
     {tab === 'messages' && canMessage && <section className="panel form-panel"><h2>Messages</h2>
       {messages.length ? <div className="thread">{messages.map(item => <article key={item.id} className={item.author_role === user.role ? 'mine' : ''}>

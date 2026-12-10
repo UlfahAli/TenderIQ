@@ -1,3 +1,4 @@
+from tests.conftest import synthetic_conclusion
 import pytest
 
 from tests.fixtures.documents import CERTIFICATE, EXPERIENCE
@@ -79,7 +80,12 @@ def test_mandatory_failure_remains_not_met_with_high_score(request_api, analysis
         "eligibility_rationale": "The confirmed synthetic profile states that the certificate is not held.",
         "citation": {"document_id": document["id"], "location": "page:1", "excerpt": CERTIFICATE},
     })
+    scored_assessment["conclusion"] = synthetic_conclusion("bid", (0, 1))
+    rejected = request_api("POST", case + "/assessments", "analyst", status=422, json=scored_assessment).json()
+    assert "mandatory eligibility failure" in rejected["detail"]
+    scored_assessment["conclusion"] = synthetic_conclusion("dont_bid", (1,))
     saved = request_api("POST", case + "/assessments", "analyst", status=201,
                         json=scored_assessment).json()
     assert saved["strategic_score"] == 91
     assert saved["eligibility"] == "not_met"
+    assert saved["conclusion"]["decision"] == "dont_bid"

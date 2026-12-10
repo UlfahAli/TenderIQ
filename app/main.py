@@ -12,12 +12,17 @@ from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
+from .analysis.review import (
+    FindingDecision, GapProposal, GapVerdict, analysis_reassessment_required, assessment_binding,
+    current_documents, decide_gap, event_view, load_run, propose_gap, require_current_analysis,
+    review_finding, review_views, validate_citation,
+)
 from .analysis.runs import ANALYSIS_STATES, RunRequest, create_run, current_pack, run_view
 from .demo import prepare_demo
-from .documents import MAX_BYTES, extract, normalized_text
+from .documents import MAX_BYTES, extract
 from .models import (
-    Assessment, Assignment, CaseCreate, CaseView, DocumentView, Message, MessageView,
-    Profile, Reason, ReleasedReport,
+    Assessment, Assignment, CaseCreate, CaseView, DocumentView, Finding, Message, MessageView,
+    Profile, Reason, ReleasedReport, ReviewTime,
 )
 from .pdf import render_report
 from .store import connect, initialize, now, token_hash
@@ -125,7 +130,20 @@ def audit(db, case, user, event, version=None):
 
 def require_state(case, *states):
     if case["state"] not in states:
-        raise HTTPException(409, "Action is unavailable in the current case state")
+        guidance = {
+            "draft": "The customer must upload the tender pack and submit the case.",
+            "awaiting_information": "The customer must respond to the information request and resubmit the tender.",
+            "submitted": "The assigned analyst can start an assessment or import reviewed findings.",
+            "analysis_failed": "The assigned analyst must retry analysis or use reviewed findings.",
+            "analysing": "The assigned analyst must save the assessment before approval.",
+            "first_review": "The assigned analyst must complete first review.",
+            "second_review": "The independent approver must approve or return the current version.",
+            "returned_for_correction": "The assigned analyst must save a corrected assessment.",
+            "approved": "The relationship manager can release the current approved report.",
+            "released": "The report has been released. An administrator can archive the case.",
+            "archived": "The case is archived and read-only.",
+        }
+        raise HTTPException(409, guidance.get(case["state"], "Refresh the case and check its next action."))
 
 
 def transition(db, case, user, state):
@@ -313,7 +331,48 @@ def get_analysis_run(case_id: str, run_id: str, db: DB, user: User, response: Re
     if row is None:
         raise HTTPException(404, "Analysis run not found")
     response.headers["Cache-Control"] = "no-store"
-    return run_view(row, current_pack(db, case_id), include_result=True)
+    view = run_view(row, current_pack(db, case_id), include_result=True)
+    if view["result"]:
+        view["result"] = review_views(db, row, view["result"])
+    return view
+
+
+@api.get("/cases/{case_id}/analysis-runs/{run_id}/reviews")
+def analysis_review_history(case_id: str, run_id: str, db: DB, user: User, response: Response):
+    require(user, "analyst", "approver")
+    get_case(db, user, case_id)
+    load_run(db, case_id, run_id)
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.execute("SELECT * FROM analysis_review_events WHERE run_id = ? ORDER BY id", (run_id,))
+    return [event_view(row) for row in rows]
+
+
+def editable_analysis_run(db, user, case_id, run_id):
+    case = get_case(db, user, case_id)
+    if case["state"] in ("released", "archived"):
+        raise HTTPException(409, "Released tender review history is read-only")
+    return load_run(db, case_id, run_id, current=True)
+
+
+@api.post("/cases/{case_id}/analysis-runs/{run_id}/findings/{index}/review", status_code=201)
+def record_finding_review(case_id: str, run_id: str, index: int, body: FindingDecision, db: DB, user: User):
+    require(user, "analyst")
+    run = editable_analysis_run(db, user, case_id, run_id)
+    return review_finding(db, run, index, user["id"], body)
+
+
+@api.post("/cases/{case_id}/analysis-runs/{run_id}/gaps/{index}/proposal", status_code=201)
+def record_gap_proposal(case_id: str, run_id: str, index: int, body: GapProposal, db: DB, user: User):
+    require(user, "analyst")
+    run = editable_analysis_run(db, user, case_id, run_id)
+    return propose_gap(db, run, index, user["id"], body)
+
+
+@api.post("/cases/{case_id}/analysis-runs/{run_id}/gaps/{index}/verdict", status_code=201)
+def record_gap_verdict(case_id: str, run_id: str, index: int, body: GapVerdict, db: DB, user: User):
+    require(user, "approver")
+    run = editable_analysis_run(db, user, case_id, run_id)
+    return decide_gap(db, run, index, user["id"], body)
 
 
 @api.put("/cases/{case_id}/documents/{document_id}/disposition")
@@ -374,14 +433,18 @@ def send_message(case_id: str, body: Message, db: DB, user: User):
             "body": body.body, "created_at": created_at}
 
 
-def verify_assessment(body, documents, tier, profile):
-    sources = {key: json.loads(document["locations"]) for key, document in documents.items()}
+def verify_assessment(body, documents, tier, profile, *, citation_documents=None):
+    if citation_documents is None:
+        citation_documents = documents
+    sources = {key: json.loads(document["locations"]) for key, document in citation_documents.items()}
     findings = []
     for item in body.findings:
         finding = item.model_dump()
         citation = finding["citation"]
         if item.classification == "fact" and citation is None:
             raise HTTPException(422, "Factual findings require a citation")
+        if item.evaluation_weight is not None and item.kind != "evaluation":
+            raise HTTPException(422, "Only evaluation criteria can have an evaluation weight")
         if item.mandatory and item.kind != "requirement":
             raise HTTPException(422, "Only requirements may be marked mandatory")
         if item.eligibility != "unknown" and (
@@ -389,12 +452,12 @@ def verify_assessment(body, documents, tier, profile):
             or profile is None
         ):
             raise HTTPException(422, "Eligibility conclusions require a Business case, confirmed profile, cited mandatory requirement and rationale")
-        if citation:
-            document = documents.get(item.citation.document_id)
-            source = sources.get(item.citation.document_id, {}).get(item.citation.location, "")
-            if normalized_text(item.citation.excerpt) not in normalized_text(source):
-                raise HTTPException(422, "Citation excerpt does not match the selected source location")
-            citation.update(filename=document["filename"], document_version=document["version"])
+        if item.supporting_citations and not item.citation:
+            raise HTTPException(422, "Supporting citations require a primary citation")
+        if item.citation:
+            finding["citation"] = validate_citation(item.citation, citation_documents, sources)
+        finding["supporting_citations"] = [validate_citation(ref, citation_documents, sources)
+                                           for ref in item.supporting_citations]
         finding.update(id=str(uuid4()), verification="excerpt_matched" if citation else "uncited")
         findings.append(finding)
 
@@ -432,7 +495,32 @@ def verify_assessment(body, documents, tier, profile):
         elif "clarification" in mandatory:
             eligibility = "potentially_eligible"
 
+    conclusion = None
+    if body.conclusion:
+        decision = body.conclusion
+        indices = decision.evidence_indices
+        if len(set(indices)) != len(indices) or any(
+            index >= len(findings) or findings[index]["verification"] != "excerpt_matched"
+            for index in indices
+        ):
+            raise HTTPException(422, "Choose distinct, source-backed assessment findings for the conclusion")
+        if tier == "business" and eligibility == "not_met" and decision.decision != "dont_bid":
+            raise HTTPException(422, "A confirmed mandatory eligibility failure requires a Don't bid conclusion")
+        if tier == "business" and eligibility == "not_met" and not any(
+            findings[index]["eligibility"] == "verified_failed" for index in indices
+        ):
+            raise HTTPException(422, "Cite a verified mandatory failure in the conclusion")
+        if tier == "business" and eligibility not in {"not_met", "requirements_met"} and decision.decision != "check_first":
+            raise HTTPException(422, "Use Check this first until mandatory supplier eligibility has been verified")
+        if tier == "business" and decision.decision == "bid" and not all(
+            index in indices for index, item in enumerate(findings) if item["mandatory"]
+        ):
+            raise HTTPException(422, "A Business Bid conclusion must cite every verified mandatory finding")
+        conclusion = {**decision.model_dump(exclude={"evidence_indices"}),
+                      "finding_ids": [findings[index]["id"] for index in indices]}
+
     return {
+        "conclusion": conclusion,
         "summary": body.summary, "findings": findings, "scores": scores,
         "eligibility": eligibility if tier == "business" else None, "strategic_score": strategic_score,
         "profile_confirmed_at": profile["confirmed_at"] if profile and tier == "business" else None,
@@ -476,15 +564,57 @@ def save_assessment(case_id: str, body: Assessment, db: DB, user: User):
     case = get_case(db, user, case_id)
     profile = current_profile(db, case["org"]) if case["tier"] == "business" else None
     states = (*REWORK, "first_review")
-    if case["state"] in ("second_review", "approved"):
-        previous = report_version(db, case_id, case["version"])
-        if profile_outdated(case, json.loads(previous["payload"]), profile):
-            states += ("second_review", "approved")
+    if body.analysis_run_id:
+        states += ("submitted", "analysis_failed")
+    previous = json.loads(report_version(db, case_id, case["version"])["payload"]) if case["version"] else {}
+    if case["state"] in ("second_review", "approved") and (
+        profile_outdated(case, previous, profile) or analysis_reassessment_required(db, case_id, previous)
+        or not conclusion_confirmed(previous)
+    ):
+        states += ("second_review", "approved")
     require_state(case, *states)
     if "profile_version" in body.model_fields_set and body.profile_version != (profile["version"] if profile else None):
         raise HTTPException(409, PROFILE_CHANGED)
     documents = {row["id"]: row for row in db.execute("SELECT * FROM documents WHERE case_id = ?", (case_id,))}
-    payload = verify_assessment(body, documents, case["tier"], profile)
+    if previous.get("analysis") and not body.analysis_run_id:
+        raise HTTPException(409, "An analysis-assisted case must retain its analysis provenance")
+    if body.eligibility_checks and (
+        case["tier"] != "business" or profile is None or body.profile_version != profile["version"]
+        or not set(body.eligibility_checks) <= set(body.candidate_ids)
+    ):
+        raise HTTPException(422, "Supplier checks must reference selected findings and the current confirmed Business profile")
+    if body.candidate_ids and not body.analysis_run_id:
+        raise HTTPException(422, "Imported findings require an analysis run")
+    if body.analysis_run_id:
+        binding, reviews, gaps = assessment_binding(db, case_id, body.analysis_run_id, body.candidate_ids)
+        imported = []
+        for candidate_id, review in zip(body.candidate_ids, reviews, strict=True):
+            finding = Finding.model_validate(review["finding"])
+            if check := body.eligibility_checks.get(candidate_id):
+                if not finding.mandatory:
+                    raise HTTPException(422, "Supplier eligibility checks apply only to mandatory requirements")
+                finding = finding.model_copy(update={"eligibility": check.status, "eligibility_rationale": check.evidence})
+            imported.append(finding)
+        merged = body.findings + imported
+        if len(merged) > 150:
+            raise HTTPException(422, "An assessment cannot exceed 150 findings")
+        combined = body.model_copy(update={"findings": merged})
+        payload = verify_assessment(combined, documents, case["tier"], profile,
+                                    citation_documents=current_documents(db, case_id))
+        payload["analysis"] = binding
+        payload["analysis_notes"] = [
+            {"note": item["proposal"]["report_note"], "evidence": item["proposal"]["evidence"]}
+            for item in gaps if item["verdict"] and item["verdict"]["action"] == "verify"
+            and item["proposal"]["report_note"]
+        ]
+        for finding, cid, review in zip(payload["findings"][len(body.findings):], body.candidate_ids, reviews, strict=True):
+            finding["analysis_origin"] = {
+                "case_id": case_id, "run_id": body.analysis_run_id, "candidate_id": cid, "review_id": review["id"],
+            }
+    else:
+        if not body.findings:
+            raise HTTPException(422, "An assessment requires at least one finding")
+        payload = verify_assessment(body, documents, case["tier"], profile)
     if profile:
         db.execute(
             """INSERT INTO assessed_profiles (org, version, body, confirmed_at) VALUES (?, ?, ?, ?)
@@ -516,7 +646,62 @@ def get_assessment(case_id: str, version: int, db: DB, user: User):
         case["tier"] == "business" and not report["released_at"]
         and profile_outdated(case, payload, current_profile(db, case["org"]))
     )
-    return {**report_view(report), **payload, "profile_outdated": outdated}
+    return {**report_view(report), **payload, "profile_outdated": outdated,
+            "analysis_outdated": not report["released_at"] and analysis_reassessment_required(db, case_id, payload)}
+
+
+def conclusion_confirmed(payload):
+    return bool((payload.get("conclusion") or {}).get("confirmed"))
+
+
+def require_conclusion(payload):
+    if not conclusion_confirmed(payload):
+        raise HTTPException(409, "The analyst must confirm a conclusion and save a new assessment version")
+
+
+@api.get("/cases/{case_id}/review-readiness")
+def review_readiness(case_id: str, db: DB, user: User):
+    require(user, "analyst", "approver", "relationship_manager")
+    case = get_case(db, user, case_id)
+    if not case["version"]:
+        return {"version": None, "review_current": False, "release_ready": False}
+    report = report_version(db, case_id, case["version"])
+    payload = json.loads(report["payload"])
+    try:
+        if not report["released_at"]:
+            require_current_profile(db, case, payload)
+            require_current_analysis(db, case_id, payload)
+            require_conclusion(payload)
+    except HTTPException as error:
+        return {"version": report["version"], "review_current": False, "release_ready": False, "reason": error.detail}
+    return {"version": report["version"], "review_current": True,
+            "first_approved": bool(report["first_at"] and case["state"] in ("second_review", "approved", "released", "archived")),
+            "second_approved": bool(report["second_at"] and case["state"] in ("approved", "released", "archived")),
+            "release_ready": bool(case["state"] == "approved" and report["first_by"] and report["second_by"]
+                                  and report["first_by"] != report["second_by"])}
+
+
+@api.post("/cases/{case_id}/review-time", status_code=201)
+def record_review_time(case_id: str, body: ReviewTime, db: DB, user: User):
+    require(user, "analyst", "approver")
+    case = get_case(db, user, case_id)
+    if (body.activity == "independent_review") != (user["role"] == "approver"):
+        raise HTTPException(403, "Select an activity for your assigned review role")
+    if case["state"] in ("released", "archived"):
+        raise HTTPException(409, "Record review effort before the report is released")
+    db.execute("INSERT INTO review_time (case_id, actor, activity, seconds, recorded_at) VALUES (?, ?, ?, ?, ?)",
+               (case_id, user["id"], body.activity, body.seconds, now()))
+    return body
+
+
+@api.get("/cases/{case_id}/review-time")
+def review_times(case_id: str, db: DB, user: User):
+    require(user, "analyst", "approver", "relationship_manager", "administrator")
+    get_case(db, user, case_id)
+    return [dict(row) for row in db.execute(
+        "SELECT actor, activity, SUM(seconds) AS seconds FROM review_time WHERE case_id = ? GROUP BY actor, activity",
+        (case_id,),
+    )]
 
 
 @api.post("/cases/{case_id}/assessments/{version}/first-approval")
@@ -529,10 +714,12 @@ def first_approval(case_id: str, version: int, db: DB, user: User):
     report = report_version(db, case_id, version)
     payload = json.loads(report["payload"])
     require_current_profile(db, case, payload)
+    require_current_analysis(db, case_id, payload)
     if any(item["critical"] and not item["resolution"] for item in payload["findings"]):
         raise HTTPException(409, "Resolve or explicitly disclose each critical finding")
     if any(not item["disposition"] for item in payload["document_dispositions"]):
         raise HTTPException(409, "Record manual handling and save a new assessment for each flagged document")
+    require_conclusion(payload)
     db.execute("UPDATE reports SET first_by = ?, first_at = ? WHERE case_id = ? AND version = ?",
                (user["id"], now(), case_id, version))
     return transition(db, case, user, "second_review")
@@ -559,7 +746,10 @@ def second_approval(case_id: str, version: int, db: DB, user: User):
     report = report_version(db, case_id, version)
     if case["version"] != version or not report["first_by"] or report["first_by"] == user["id"]:
         raise HTTPException(409, "Independent first approval is required for the current version")
-    require_current_profile(db, case, json.loads(report["payload"]))
+    payload = json.loads(report["payload"])
+    require_current_profile(db, case, payload)
+    require_current_analysis(db, case_id, payload)
+    require_conclusion(payload)
     db.execute("UPDATE reports SET second_by = ?, second_at = ? WHERE case_id = ? AND version = ?",
                (user["id"], now(), case_id, version))
     return transition(db, case, user, "approved")
@@ -575,6 +765,8 @@ def release(case_id: str, version: int, db: DB, user: User):
         raise HTTPException(409, "Both independent approvals are required for this version")
     payload = json.loads(report["payload"])
     require_current_profile(db, case, payload)
+    require_current_analysis(db, case_id, payload)
+    require_conclusion(payload)
     pdf = render_report(case, report, payload)
     db.execute("UPDATE reports SET released_at = ?, pdf = ? WHERE case_id = ? AND version = ?",
                (now(), pdf, case_id, version))
@@ -598,7 +790,7 @@ def download_report(case_id: str, version: int, db: DB, user: User):
     if not report["released_at"]:
         raise HTTPException(404, "Report version not found")
     return Response(report["pdf"], media_type="application/pdf", headers={
-        "Content-Disposition": f'attachment; filename="bidgenuis-{case_id}-v{version}.pdf"',
+        "Content-Disposition": f'attachment; filename="tenderiq-{case_id}-v{version}.pdf"',
         "Cache-Control": "no-store",
     })
 

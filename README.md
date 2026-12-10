@@ -83,4 +83,23 @@ Submit that PDF, assign an analyst, and open **Analysis runs** as the analyst. S
 
 The API creates the analysis tables at startup. The worker claims jobs in SQLite, runs each provider attempt in a time-limited child process, and rejects results written after a lease expires. Restart the worker to recover interrupted jobs. Worker startup and polling advance expired runs. Draft retention records an expiry date. Nothing is automatically deleted.
 
-Coverage measures prepared sources and flagged uncertainties. It cannot establish semantic completeness. The simulation has no token usage or provider charges. Critical and unclassified gaps remain unresolved here. Stage 3 must require further analysis or documented analyst resolution with independent verification before an assessment relying on those results can be released. Draft import and report integration are outside Stage 2.
+Coverage measures prepared sources and flagged uncertainties. It cannot establish semantic completeness. The simulation has no token usage or provider charges. Critical and unclassified gaps require analyst investigation and independent verification before an assessment relying on those results can be released.
+
+## Reviewing simulated findings and releasing reports
+
+1. In **Analysis runs**, filter the draft findings and open their citations. Accept a suggestion, correct its wording or evidence, reject it, or record that it needs investigation. The original suggestion and decision history stay available to assigned staff.
+2. Investigate coverage gaps, cite supporting passages and propose a resolution. An optional customer-facing note records material uncertainty for the PDF. An assigned approver independently verifies or rejects the current proposal. A claim that a quotation matches says nothing about whether the interpretation is correct.
+3. Select accepted or corrected findings and choose **Use reviewed findings in assessment**. Add any manual findings and save. For critical or unclassified gaps, finish independent verification before saving the version for approval.
+4. The analyst gives first approval, the independent approver gives second approval, and the relationship manager releases the report. Changing an imported decision, a gap review or the document pack after save requires a new assessment version and fresh approvals. The customer can download the PDF only after release.
+
+SQLite creates `analysis_review_events` at startup. The table keeps append-only finding decisions, gap proposals and independent verdicts. Assessment versions reference the decisions they used. Existing released PDFs and audit records are preserved. Use the same backup procedure as for the profile revision migration. Review history and analysis runs have no automatic deletion.
+
+Analysis-assisted cases retain their run binding on revisions. Manual cases can still use the existing workflow without starting an analysis. Reports retain their existing tier-specific finding filter. Use synthetic documents only. The pilot relies on staff judgment to determine whether a gap is adequately addressed and whether a caveat is needed.
+
+### Decision confirmation and review effort
+
+An analyst can save an API draft without a conclusion. Approval and release require a confirmed conclusion with reasons, source-backed findings, limitations and prioritised next actions. Business eligibility uses a confirmed profile and human-supplied evidence rationale. A confirmed mandatory failure requires a Don't bid conclusion even with a high strategic score. With unknown mandatory compliance, use Check this first.
+
+Startup adds the `review_time` table. Conclusions and evidence links are stored in the existing versioned assessment JSON. Released PDFs are kept as written. An older unreleased assessment without a confirmed conclusion needs a new version and two independent approvals before release.
+
+Use **Review effort** in the analyst or approver workspace to start and stop a timer for a specific activity. Stop before breaks or waiting for another person. The timer measures self-reported elapsed work, so idle time can be included if the timer is left running. Case history records handoffs separately. Timing totals are staff-only.

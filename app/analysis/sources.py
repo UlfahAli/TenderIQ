@@ -4,6 +4,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+GapSeverity = Literal["critical", "non_critical", "unclassified"]
+
 
 @dataclass(frozen=True)
 class ExtractedDocument:
