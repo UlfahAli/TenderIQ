@@ -172,3 +172,27 @@ def test_openai_adapter_contract_without_network(monkeypatch):
     adapter = OpenAIProvider()
     assert json.loads(adapter.extract(sources))["schema_version"] == "1"
     assert adapter.usage["estimated_cost_micro_usd"] == 1200
+
+
+@pytest.mark.parametrize(("lines", "expected"), [
+    ("Contract title: Northbridge Cloud Migration", "Northbridge Cloud Migration"),
+    ("Contract title: ITT", "Uploaded tender"),
+    ("Tender title: Northbridge Cloud Migration\nContract title: Different contract", "Uploaded tender"),
+    ("Cloud services for Northbridge", "Uploaded tender"),
+])
+def test_uploaded_title_uses_consistent_explicit_text_and_owner_can_rename(customer, lines, expected):
+    client, auth = customer
+    uploaded = client.post(BASE + "/tender-packs", headers=auth,
+                           files=files(("ITT.pdf", make_pdf(lines)))).json()
+    route = BASE + "/opportunities/" + uploaded["id"]
+    initial = client.get(route, headers=auth).json()
+    assert initial["title"] == expected
+    assert initial["suggested_title"] == (None if expected == "Uploaded tender" else expected)
+    with transaction(write=True) as db:
+        db.execute("INSERT INTO customers VALUES (?,?,?)", ("outsider", "other org", token_hash("other-test-token")))
+    assert client.patch(route + "/title", headers={"Authorization": "Bearer other-test-token"},
+                        json={"title": "Unauthorised"}).status_code == 404
+    assert client.patch(route + "/title", headers=auth, json={"title": "   "}).status_code == 422
+    assert client.patch(route + "/title", headers=auth, json={"title": "  Customer title  "}).status_code == 200
+    assert client.get(route, headers=auth).json()["title"] == "Customer title"
+    assert client.get(BASE + "/workspace", headers=auth).json()["tenders"][0]["title"] == "Customer title"

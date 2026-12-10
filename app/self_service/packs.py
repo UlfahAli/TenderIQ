@@ -48,7 +48,7 @@ def read_files(files):
 def add_pack(db, user, key, release, files, notice=None):
     previous = latest_pack(db, user["org"], key)
     # A mismatched batch cannot contaminate a new upload on the same opportunity.
-    docs = json.loads(previous["documents"]) if previous and previous["status"] != "identity_mismatch" and previous["notice_release"] == release else {}
+    docs = json.loads(previous["documents"]) if previous and previous["status"] not in {"identity_mismatch", "identity_separated"} and previous["notice_release"] == release else {}
     seen = set()
     duplicates = []
     changed = False

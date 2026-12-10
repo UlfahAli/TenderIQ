@@ -74,6 +74,14 @@ def initialize():
                 if field not in existing:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT")
 
+        # Older releases recorded separation in the audit log only.
+        db.execute("""UPDATE pack_job SET status='identity_separated'
+            WHERE status='identity_mismatch' AND quarantined_at IS NULL AND EXISTS (
+                SELECT 1 FROM self_service_audit a WHERE a.org=pack_job.org
+                AND a.event='pack_assessed_separately'
+                AND instr(a.reference, pack_job.opportunity || ':' || pack_job.version || ':')=1
+            )""")
+
 
 def audit(db, org, actor, event, reference):
     db.execute("""INSERT INTO self_service_audit (org, actor, event, reference, created_at)

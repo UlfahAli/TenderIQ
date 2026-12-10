@@ -19,6 +19,7 @@ from app.analysis.provider import FakeAnalysisProvider
 from app.analysis.sources import ExtractedDocument
 from app.store import now, token_hash
 from app.self_service.decision import assess, match
+from app.self_service.document_identity import suggested_title
 from app.self_service.demo import KEY, ORG, SyntheticProvider, synthetic_notice
 from app.self_service.packs import (add_pack, identity_allows, latest_pack, pack_notice, private_notice,
                                     read_files, verified_override_documents, view)
@@ -48,6 +49,12 @@ class CompanyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keywords: list[Keyword] = Field(max_length=12)
     credentials: dict[CredentialKey, Credential] = Field(default_factory=dict)
+
+
+class TenderTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160,
+                                            pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
 @asynccontextmanager
@@ -198,7 +205,8 @@ def workspace(user: User, db: DB):
         notice = known.get(key) or private_notice(db, user["org"], key)
         if notice:
             pack = latest_pack(db, user["org"], key)
-            tenders[key] = {**notice_view(notice, match(notice, profile)), "pack_status": pack["status"], "pack_version": pack["version"]}
+            tenders[key] = {**notice_view(notice, match(notice, profile)), "pack_status": pack["status"], "pack_version": pack["version"],
+                            "notice_release": notice.release_id}
     return {"company": profile, "discover": (uploads + notices)[:50], "notifications": alerts,
             "tenders": list(tenders.values())}
 
@@ -233,7 +241,7 @@ def opportunity(key: str, user: User, db: DB):
     assessment = assess(notice, profile, provider,
                         override_documents=verified_override_documents(pack, notice) if trusted else set())
     pack_data = view(pack)
-    if pack and not trusted and notice.url:
+    if pack and not trusted and notice.url and pack["status"] != "identity_separated":
         if pack_data["status"] not in {"identity_pending", "identity_mismatch"}:
             pack_data["status"] = "identity_unverified"
         assessment["reason"] = "The uploaded documents are not verified against this tender. The published notice remains the basis of this assessment."
@@ -242,7 +250,11 @@ def opportunity(key: str, user: User, db: DB):
                                      "Check the document identifiers and confirm the tender."
                                      if pack_data["status"] == "identity_pending" else
                                      "Upload documents for the current published notice.")
-    return {**notice_view(notice, matched), "company_version": profile["version"], "pack": pack_data,
+    title_suggestion = None
+    if pack and notice.release_id == "customer-upload":
+        docs = json.loads(pack["documents"]).values()
+        title_suggestion = suggested_title(text for doc in docs for text in doc["locations"].values())
+    return {**notice_view(notice, matched), "suggested_title": title_suggestion, "company_version": profile["version"], "pack": pack_data,
             "assessment": assessment}
 
 
@@ -277,10 +289,12 @@ def separate_pack(key: str, version: int, user: User, db: DB):
         raise HTTPException(404, "No current mismatched pack found.")
     docs = json.loads(pack["documents"]).values()
     independent = "upload-" + uuid4().hex
-    title = Path(next(iter(docs))["filename"]).stem.replace("_", " ")
+    title = suggested_title(text for doc in docs for text in doc["locations"].values()) or "Uploaded tender"
     db.execute("INSERT INTO private_opportunity VALUES (?,?,?,?)", (independent, user["org"], title, now()))
     result, _ = add_pack(db, user, independent, "customer-upload",
                          ((doc["filename"], doc["digest"], doc["locations"], doc["extraction_issue"]) for doc in docs))
+    db.execute("UPDATE pack_job SET status='identity_separated' WHERE org=? AND opportunity=? AND version=?",
+               (user["org"], key, version))
     audit(db, user["org"], user["id"], "pack_assessed_separately", f"{key}:{version}:{independent}")
     return {"id": independent, "pack": result}
 
@@ -289,10 +303,22 @@ def separate_pack(key: str, version: int, user: User, db: DB):
 def upload_independent_pack(files: Annotated[list[UploadFile], File()], user: User, db: DB):
     documents = list(read_files(files))
     key = "upload-" + uuid4().hex
-    title = Path(documents[0][0]).stem.replace("_", " ")
+    title = suggested_title(text for _, _, locations, _ in documents for text in locations.values()) or "Uploaded tender"
     db.execute("INSERT INTO private_opportunity VALUES (?,?,?,?)", (key, user["org"], title, now()))
     pack, duplicates = add_pack(db, user, key, "customer-upload", documents)
     return {"id": key, "pack": pack, "duplicates": duplicates}
+
+
+@app.patch("/api/self-service/opportunities/{key}/title")
+def rename_tender(key: str, body: TenderTitle, user: User, db: DB):
+    upload = private_notice(db, user["org"], key)
+    if not upload:
+        raise HTTPException(404, "Uploaded tender not found.")
+    if upload.title != body.title:
+        db.execute("UPDATE private_opportunity SET title=? WHERE org=? AND id=?",
+                   (body.title, user["org"], key))
+        audit(db, user["org"], user["id"], "uploaded_tender_renamed", key)
+    return {"id": key, "title": body.title}
 
 
 @app.post("/api/self-service/opportunities/{key}/pack/retry", status_code=202)

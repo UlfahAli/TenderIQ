@@ -13,6 +13,23 @@ def normal(text):
     return " ".join(re.findall(r"\w+", text.casefold()))
 
 
+def suggested_title(locations):
+    """Use only an explicit, consistent title from extracted source text."""
+    titles = {}
+    for text in locations:
+        for match in LABEL.finditer(text):
+            if match["label"].casefold() not in {"contract title", "tender title"}:
+                continue
+            title = " ".join(match["value"].split())
+            key = normal(title)
+            if key and title.isprintable() and len(title) <= 160:
+                titles.setdefault(key, title)
+    if len(titles) == 1:
+        key, title = next(iter(titles.items()))
+        if key not in {"itt", "invitation to tender", "tender", "contract", "request for proposal", "rfp"}:
+            return title
+
+
 def document_identity(doc, notice):
     text = "\n".join(doc["locations"].values())
     evidence = []

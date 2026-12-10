@@ -6,7 +6,7 @@ import pytest
 from app.self_service.demo import ORG
 from app.self_service.restore_screening_demo import ALERTS, OPPORTUNITY, restore
 from app.self_service.source import from_release
-from app.self_service.store import ingest, transaction
+from app.self_service.store import ingest, initialize, transaction
 from tests.fixtures.documents import make_pdf
 from tests.fixtures.milestone4_packs import PACKS
 from tests.test_self_service import BASE, customer, official_release
@@ -47,6 +47,14 @@ def test_original_synthetic_pack_cannot_affect_genuine_tender(integrity_case, tm
     assert len(alerts) == 1 and "identity conflict" in alerts[0]["message"]
     separate = client.post(route + "/pack/1/separate", headers=auth).json()
     assert separate["id"] != KEY
+    assert client.post(route + "/pack/1/separate", headers=auth).status_code == 404
+    assert client.get(route, headers=auth).json()["pack"]["status"] == "identity_separated"
+    assert client.patch(route + "/title", headers=auth, json={"title": "Private label"}).status_code == 404
+    # Simulate a separation already recorded by the previous release.
+    with transaction(write=True) as db:
+        db.execute("UPDATE pack_job SET status='identity_mismatch' WHERE org=? AND opportunity=? AND version=1", (ORG, KEY))
+    initialize()
+    assert client.get(route, headers=auth).json()["pack"]["status"] == "identity_separated"
     assert run_synthetic(tmp_path)
     independent = client.get(BASE + "/opportunities/" + separate["id"], headers=auth).json()["assessment"]
     assert independent["deadline"] == REVISED

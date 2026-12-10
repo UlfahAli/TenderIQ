@@ -15,9 +15,10 @@ const navigation = [
 function pageRoute() {
   const [path, query] = window.location.hash.replace(/^#\/?/, '').split('?')
   const [page, encoded] = path.split('/')
-  const back = new URLSearchParams(query).get('from')
+  const params = new URLSearchParams(query)
+  const back = params.get('from')
   if (page === 'tender' && encoded) {
-    try { return { page, id: decodeURIComponent(encoded) } } catch {}
+    try { return { page, id: decodeURIComponent(encoded), section: params.get('section') } } catch {}
   }
   return { page: navigation.some(([key]) => key === page) || page === 'demo' ? page : 'discover', back }
 }
@@ -42,6 +43,7 @@ function App() {
   const [workspace, setWorkspace] = useState(null)
   const [detail, setDetail] = useState(null)
   const [savedDetails, setSavedDetails] = useState({})
+  const [detailsState, setDetailsState] = useState('loading')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -82,6 +84,13 @@ function App() {
     window.scrollTo(0, 0)
     main.current?.focus({ preventScroll: true })
   }, [route.page, route.id])
+  useEffect(() => {
+    if (route.section && detail?.id === route.id) {
+      const target = document.getElementById(route.section)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView()
+    }
+  }, [route.id, route.section, detail?.id])
   useEffect(() => { call('/demo').then(setResources).catch(handle) }, [])
   useEffect(() => {
     if (!token) return
@@ -106,12 +115,13 @@ function App() {
   }, [token, route.id, workspace])
 
   const tenderIds = (workspace?.tenders || []).filter(item => !item.synthetic)
-    .map(item => [item.id, item.pack_status, item.pack_version])
+    .map(item => [item.id, item.pack_status, item.pack_version, item.notice_release])
   const tenderSignature = JSON.stringify(tenderIds)
   const profileVersion = workspace?.company.version
   useEffect(() => {
     if (!token || !['tenders', 'assistant'].includes(route.page)) return
     let cancelled = false
+    setDetailsState('loading')
     const ids = JSON.parse(tenderSignature).map(([id]) => id)
     async function load() {
       const received = {}
@@ -121,7 +131,10 @@ function App() {
         }))
         if (!cancelled) setSavedDetails({ ...received })
       }
-      if (!ids.length) setSavedDetails({})
+      if (!cancelled) {
+        setSavedDetails(received)
+        setDetailsState(Object.keys(received).length === ids.length ? 'ready' : 'incomplete')
+      }
     }
     load()
     return () => { cancelled = true }
@@ -165,7 +178,15 @@ function App() {
   if (!workspace) view = !error && <p role="status" className="ss-muted">Loading your workspace…</p>
   else if (route.page === 'tender') view = detail?.id === route.id
     ? <Assessment opportunity={detail} companyLink={'#/company?from=' + encodeURIComponent(detail.id)}
-        upload={upload} busy={uploading} confirmIdentity={(key, version) => update(async () => {
+        upload={upload} busy={uploading} rename={async title => {
+          try {
+            const result = await call('/opportunities/' + encodeURIComponent(detail.id) + '/title', token, { method: 'PATCH', body: { title } })
+            setDetail(current => current?.id === result.id ? { ...current, title: result.title } : current)
+            await refresh()
+            setStatus('Tender name saved.')
+            return true
+          } catch (failure) { handle(failure); return false }
+        }} confirmIdentity={(key, version) => update(async () => {
           await call('/opportunities/' + encodeURIComponent(key) + '/pack/' + version + '/confirm', token, { method: 'POST' })
           await refresh()
         }, 'Document identity confirmed. Assessment queued.')}
@@ -181,7 +202,7 @@ function App() {
     : error ? <a className="ss-button ss-secondary" href="#/discover">Back to Discover</a>
       : <p role="status" className="ss-muted">Opening assessment…</p>
   else if (route.page === 'tenders') view = <SavedTenders tenders={tenders} details={savedDetails} upload={upload} busy={uploading} />
-  else if (route.page === 'assistant') view = <Assistant notifications={alerts} tenders={tenders} details={savedDetails}
+  else if (route.page === 'assistant') view = <Assistant detailsState={detailsState} notifications={alerts} tenders={tenders} details={savedDetails}
     markRead={item => call('/notifications/' + encodeURIComponent(item.opportunity) + '/' +
       encodeURIComponent(item.release_id) + '/read', token, { method: 'POST' }).then(refresh).catch(handle)} />
   else if (route.page === 'company') view = <Company key={workspace.company.version} value={workspace.company} returnTo={route.back}
