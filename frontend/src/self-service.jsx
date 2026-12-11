@@ -33,7 +33,7 @@ async function call(path, token, options = {}) {
     throw Object.assign(new Error(Array.isArray(result.detail)
       ? result.detail.map(item => item.msg).join('. ') : result.detail || 'Unable to complete the request.'), { status: response.status })
   }
-  return response.json()
+  return options.download ? response.blob() : response.json()
 }
 
 function App() {
@@ -210,7 +210,15 @@ function App() {
       await call('/company', token, { method: 'PUT', body: data })
       await refresh()
     }, 'Company details saved. Your matches have been updated.')} />
-  else if (route.page === 'demo' && resources?.enabled) view = <Demo resources={resources} base={base} amendment={() => update(async () => {
+  else if (route.page === 'demo' && resources?.enabled) view = <Demo resources={resources} download={filename => update(async () => {
+    const blob = await call('/demo/downloads/' + encodeURIComponent(filename), token, { download: true })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, 'Download started.')} amendment={() => update(async () => {
     await call('/demo-amendment', token, { method: 'POST' })
     await refresh()
   }, 'Synthetic buyer amendment imported. Open Assistant to view the simulated update.')} />

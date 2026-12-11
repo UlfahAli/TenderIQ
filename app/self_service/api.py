@@ -135,8 +135,9 @@ def demo_download(request, filename):
 
 
 @app.get("/api/self-service/demo/downloads/{filename}", include_in_schema=False)
-def download_demo_file(filename: str, request: Request):
-    if filename not in DEMO_PACKS and filename != "expected-answers.md":
+def download_demo_file(filename: str, request: Request, user: User):
+    if (user["id"] != DEMO_ID or user["org"] != ORG or
+            (filename not in DEMO_PACKS and filename != "expected-answers.md")):
         raise HTTPException(404)
     file = demo_download(request, filename)
     if file is None:

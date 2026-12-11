@@ -8,6 +8,7 @@ from app.self_service.api import app
 from app.self_service.live import RESERVE_MICRO_USD
 from app.self_service.store import transaction
 from app.self_service.worker import claim, process_one
+from app.store import token_hash
 from tests.fixtures.documents import make_pdf
 from tests.fixtures.milestone4_packs import PACKS, write_downloads
 from tests.test_self_service import BASE, customer
@@ -17,18 +18,21 @@ from tests.test_self_service_packs import DEADLINE, files
 def test_pack_downloads_answer_key_and_demo_mode(customer, tmp_path, monkeypatch):
     write_downloads(tmp_path)
     monkeypatch.setenv("TENDERIQ_DEMO_DOWNLOADS", str(tmp_path))
-    client, _ = customer
+    client, auth = customer
     config = client.get(BASE + "/demo").json()
     assert {pack["filename"] for pack in config["packs"]} == {slug + ".zip" for slug in PACKS}
+    assert client.get(BASE + "/demo/downloads/eligible-bid.zip").status_code == 401
+    assert client.get(BASE + "/demo/downloads/eligible-bid.zip",
+                      headers={"Authorization": "Bearer invalid"}).status_code == 401
     for slug, documents in PACKS.items():
-        response = client.get(BASE + "/demo/downloads/" + slug + ".zip")
+        response = client.get(BASE + "/demo/downloads/" + slug + ".zip", headers=auth)
         assert response.status_code == 200
         assert "attachment" in response.headers["content-disposition"]
         with ZipFile(BytesIO(response.content)) as archive:
             assert set(archive.namelist()) == set(documents)
-    answer = client.get(BASE + "/demo/downloads/expected-answers.md")
+    answer = client.get(BASE + "/demo/downloads/expected-answers.md", headers=auth)
     assert answer.status_code == 200 and "Addendum 01" in answer.text
-    assert client.get(BASE + "/demo/downloads/secrets.env").status_code == 404
+    assert client.get(BASE + "/demo/downloads/secrets.env", headers=auth).status_code == 404
 
 
 def test_no_downloads_outside_demo(tmp_path, monkeypatch):
@@ -38,7 +42,10 @@ def test_no_downloads_outside_demo(tmp_path, monkeypatch):
     write_downloads(tmp_path)
     with TestClient(app) as client:
         assert client.get(BASE + "/demo").json()["packs"] == []
-        assert client.get(BASE + "/demo/downloads/formal-override.zip").status_code == 404
+        with transaction(write=True) as db:
+            db.execute("INSERT INTO customers VALUES (?,?,?)", ("private-user", "private-org", token_hash("test-token")))
+        assert client.get(BASE + "/demo/downloads/formal-override.zip",
+                          headers={"Authorization": "Bearer test-token"}).status_code == 404
 
 
 def test_concurrent_claims_cannot_overreserve_five_dollars(customer, monkeypatch):

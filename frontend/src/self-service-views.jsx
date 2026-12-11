@@ -377,7 +377,7 @@ export function Company({ value, onSave, returnTo }) {
   </>
 }
 
-export function Demo({ resources, amendment, base }) {
+export function Demo({ resources, amendment, download }) {
   return <>
     <PageHeading title="Demo journey">Explore a prepared tender and see how changing company evidence affects the recommendation. This area uses fictional data.</PageHeading>
     <section className="ss-card ss-body ss-demo-intro">
@@ -398,9 +398,9 @@ export function Demo({ resources, amendment, base }) {
     {resources?.packs?.length > 0 && <details className="ss-card ss-disclosure"><summary>Synthetic test packs</summary>
       <p>Download a pack, unzip it and select its files together when uploading.</p>
       <ul className="ss-list ss-downloads">{resources.packs.map(({ filename, label }) => <li key={filename}>
-        <a className="ss-inline-link" href={base + '/demo/downloads/' + filename}><ArrowDownToLine size={16} aria-hidden /> {label} · ZIP</a>
+        <button type="button" className="ss-inline-link ss-download-button" onClick={() => download(filename)}><ArrowDownToLine size={16} aria-hidden /> {label} · ZIP</button>
       </li>)}</ul>
-      {resources.answer_key && <a className="ss-inline-link" href={base + '/demo/downloads/expected-answers.md'}>Download expected answers</a>}
+      {resources.answer_key && <button type="button" className="ss-inline-link ss-download-button" onClick={() => download('expected-answers.md')}>Download expected answers</button>}
     </details>}
   </>
 }

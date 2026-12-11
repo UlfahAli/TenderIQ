@@ -148,6 +148,7 @@
 .ss-demo-intro { max-width: 820px; }
 .ss-demo-steps { margin: 3px 0 9px; padding-left: 1.25rem; color: var(--ss-ink); }
 .ss-demo-steps li + li { margin-top: 7px; }
+.ss-download-button { border: 0; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; }
 .ss-downloads { display: grid; gap: 8px; margin: 12px 0; }
 .ss-feedback { background: var(--ss-mint); border-radius: 8px; padding: 10px 14px; color: #225242; }
 .ss-feedback-error { background: #fff0ec; color: #7f3830; }
